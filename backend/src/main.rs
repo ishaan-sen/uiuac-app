@@ -50,15 +50,10 @@ async fn main() {
         .await
         .unwrap();
 
-    sqlx::query(
-        "CREATE TABLE IF NOT EXISTS users (
-            username TEXT PRIMARY KEY, 
-            password TEXT NOT NULL
-        );",
-    )
-    .execute(&db)
-    .await
-    .unwrap();
+    sqlx::query(include_str!("init_db.sql"))
+        .execute(&db)
+        .await
+        .unwrap();
 
     sqlx::query("INSERT OR IGNORE INTO users (username, password) VALUES (?, ?);")
         .bind("asdfg")
