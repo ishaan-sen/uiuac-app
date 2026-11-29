@@ -1,6 +1,8 @@
 #![allow(unused_variables)]
 #![allow(dead_code)]
 
+use serde::Serialize;
+
 struct App {
     state: AppState,
     signon_key: Option<String>,
@@ -50,7 +52,28 @@ impl eframe::App for App {
                         ui.selectable_value(&mut self.target, Target::Uir, "UIR");
                         ui.selectable_value(&mut self.target, Target::Tir, "TIR");
                         if ui.button("Compile").clicked() {
-                            self.compiled = compile(&self.code, &self.target);
+                            let agent = ureq::Agent::config_builder()
+                                .http_status_as_error(false)
+                                .build()
+                                .new_agent();
+                            let mut response = agent
+                                .post("http://localhost:3000/compile")
+                                .header("content-type", "application/json")
+                                .send_json(CompileRequest::new(
+                                    self.code.clone(),
+                                    self.target.clone(),
+                                ))
+                                .unwrap();
+                            self.compiled = match response.status().as_u16() {
+                                x @ 200..=299 => response
+                                    .body_mut()
+                                    .read_to_string()
+                                    .map_err(OutputErr::ReqErr),
+                                422 => Err(OutputErr::Compiler(
+                                    response.body_mut().read_to_string().unwrap(),
+                                )),
+                                x => Err(OutputErr::ReqErr(ureq::Error::StatusCode(x))),
+                            }
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             match &self.profile {
@@ -199,9 +222,12 @@ enum AppState {
 struct Snippet {
     name: String,
     contents: String,
+    created_at: String,
+    accessed_at: String,
 }
 
-#[derive(Default, PartialEq)]
+#[derive(Default, PartialEq, Serialize, Clone)]
+#[serde(rename_all = "snake_case")]
 enum Target {
     Interpreter,
     Uasm,
@@ -209,15 +235,15 @@ enum Target {
     #[default]
     Tir,
 }
-impl ToString for Target {
-    fn to_string(&self) -> String {
-        match self {
-            Target::Interpreter => todo!(),
-            Target::Uasm => "uasm",
-            Target::Uir => "uir",
-            Target::Tir => "tir",
-        }
-        .to_owned()
+
+#[derive(Serialize, Clone)]
+struct CompileRequest {
+    code: String,
+    emit: Target,
+}
+impl CompileRequest {
+    fn new(code: String, emit: Target) -> Self {
+        Self { code, emit }
     }
 }
 
@@ -246,35 +272,6 @@ fn main() -> eframe::Result {
         native_options,
         Box::new(|cc| Ok(Box::new(App::new(cc)))),
     )
-}
-fn compile(code: &str, target: &Target) -> Result<String, OutputErr> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .build()
-        .into();
-
-    let body = serde_json::json!({
-        "code": code,
-        "emit": target.to_string(),
-    })
-    .to_string();
-
-    let mut response = agent
-        .post("http://localhost:3000/compile")
-        .header("content-type", "application/json")
-        .send(body)
-        .map_err(OutputErr::ReqErr)?;
-
-    match response.status().as_u16() {
-        200..=299 => response
-            .body_mut()
-            .read_to_string()
-            .map_err(OutputErr::ReqErr),
-        422 => Err(OutputErr::Compiler(
-            response.body_mut().read_to_string().unwrap_or_default(),
-        )),
-        x => Err(OutputErr::ReqErr(ureq::Error::StatusCode(x))),
-    }
 }
 
 fn do_login(username: &str, password: &str) -> Result<Option<String>, String> {
