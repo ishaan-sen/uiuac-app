@@ -77,6 +77,7 @@ async fn main() {
         .route("/api/logout/{target_session_id}", post(logout))
         .route("/api/logout_all", post(logout_all))
         .route("/api/logout_all/{target_user}", post(logout_all))
+        .route("/api/session", get(list_sessions))
         .route("/api/user", get(list_users))
         .route("/api/user/{target_user}", get(fetch_user))
         .route("/api/user/{target_user}", delete(delete_user))
@@ -310,6 +311,36 @@ async fn logout_all(
     }
 }
 
+#[derive(Serialize, FromRow)]
+struct SessionMetadata {
+    id: String,
+    user: String,
+    created_at: i64,
+    accessed_at: i64,
+}
+async fn list_sessions(
+    State(state): State<AppState>,
+    cookies: CookieJar,
+) -> Result<Json<Vec<SessionMetadata>>, StatusCode> {
+    refresh_session(&state, &cookies).await;
+    if !is_cookie_admin(&state, &cookies).await {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    sqlx::query_as(
+        "
+            SELECT
+                id, user,
+                unixepoch(created_at) as created_at,
+                unixepoch(accessed_at) as accessed_at
+            FROM sessions;
+        ",
+    )
+    .fetch_all(&state.db)
+    .await
+    .map(Json)
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+}
+
 async fn delete_user(
     State(state): State<AppState>,
     target_user: Option<Path<String>>,
@@ -376,13 +407,11 @@ async fn list_users(
     if !is_cookie_admin(&state, &cookies).await {
         return Err(StatusCode::UNAUTHORIZED);
     }
-    let users = sqlx::query_as(
-        "SELECT username, is_admin, unixepoch(created_at) as created_at FROM users;",
-    )
-    .fetch_all(&state.db)
-    .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    Ok(Json(users))
+    sqlx::query_as("SELECT username, is_admin, unixepoch(created_at) as created_at FROM users;")
+        .fetch_all(&state.db)
+        .await
+        .map(Json)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
 async fn fetch_user(
@@ -560,7 +589,7 @@ async fn list_snippets(
     cookies: CookieJar,
 ) -> Result<Json<Vec<SnippetData>>, StatusCode> {
     refresh_session(&state, &cookies).await;
-    let output = match get_cookie_user(&state, &cookies).await {
+    match get_cookie_user(&state, &cookies).await {
         Some(user) if is_user_admin(&state, &user).await => sqlx::query_as(
             "
                 SELECT
@@ -594,8 +623,8 @@ async fn list_snippets(
     }
     .fetch_all(&state.db)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    Ok(Json(output))
+    .map(Json)
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
 async fn delete_snippet(
