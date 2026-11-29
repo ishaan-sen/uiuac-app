@@ -239,7 +239,8 @@ async fn refresh_session(state: &AppState, headers: &HeaderMap) {
         let _ = sqlx::query(
             "
                 UPDATE sessions SET accessed_at = CURRENT_TIMESTAMP
-                WHERE cookie in (SELECT cookie FROM active_sessions);
+                WHERE cookie in (SELECT cookie FROM active_sessions)
+                    AND cookie = ?;
             ",
         )
         .bind(cookie)
