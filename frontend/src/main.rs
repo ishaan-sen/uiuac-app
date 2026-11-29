@@ -182,11 +182,13 @@ impl App {
                     let mut response = self
                         .agent
                         .post(API_BASE_URL.to_owned() + "/compile")
-                        .header("content-type", "application/json")
+                        .config()
+                        .http_status_as_error(false)
+                        .build()
                         .send_json(CompileRequest::new(self.code.clone(), self.target.clone()))
                         .unwrap();
                     self.compiled = match response.status().as_u16() {
-                        x @ 200..=299 => response
+                        200..=299 => response
                             .body_mut()
                             .read_to_string()
                             .map_err(OutputErr::ReqErr),
