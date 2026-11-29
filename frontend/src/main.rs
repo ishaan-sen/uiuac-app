@@ -179,9 +179,18 @@ impl App {
                 ui.selectable_value(&mut self.target, Target::Uir, "UIR");
                 ui.selectable_value(&mut self.target, Target::Tir, "TIR");
                 if ui.button("Compile").clicked() {
+                    if let Ok(fmt_response) = self
+                        .agent
+                        .post(format!("{API_BASE_URL}/format"))
+                        .send(&self.code)
+                        && let Ok(formatted) = fmt_response.into_body().read_to_string()
+                    {
+                        self.code = formatted;
+                    }
+
                     let mut response = self
                         .agent
-                        .post(API_BASE_URL.to_owned() + "/compile")
+                        .post(format!("{API_BASE_URL}/compile"))
                         .config()
                         .http_status_as_error(false)
                         .build()
