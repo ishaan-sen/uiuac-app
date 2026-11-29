@@ -7,7 +7,7 @@ Endpoints
 - [x] Log out all
 - [ ] Update password
 - [x] Delete account
-- [ ] Save snippet
+- [x] Save snippet
 - [ ] Fetch snippet
 - [ ] Delete snippet
 - [ ] Change admin status

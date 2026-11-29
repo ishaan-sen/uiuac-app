@@ -1,7 +1,7 @@
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 use axum::{
     Json, Router,
-    extract::State,
+    extract::{Path, State},
     http::{HeaderMap, StatusCode},
     routing::{delete, post},
 };
@@ -71,7 +71,8 @@ async fn main() {
         .route("/api/logout", post(logout))
         .route("/api/logout_all", post(logout_all))
         .route("/api/delete_user", delete(delete_user))
-        .route("/api/save_snippet", post(save_snippet))
+        .route("/api/snippet", post(save_snippet))
+        .route("/api/snippet/{uuid}", post(save_snippet))
         .with_state(state);
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:3000")
@@ -337,17 +338,12 @@ struct SaveSnippetResponse {
 }
 async fn save_snippet(
     State(state): State<AppState>,
+    uuid: Option<Path<String>>,
     headers: HeaderMap,
     snippet: Json<SaveSnippetPayload>,
 ) -> Result<(StatusCode, Json<SaveSnippetResponse>), StatusCode> {
     refresh_session(&state, &headers).await;
-    let uuid = match headers.get("UUID") {
-        Some(uuid_header) => match uuid_header.to_str() {
-            Ok(uuid) => Some(uuid),
-            Err(_) => return Err(StatusCode::BAD_REQUEST),
-        },
-        None => None,
-    };
+    let uuid = uuid.map(|Path(uuid)| uuid);
     let Some(user) = get_cookie_user(&state, &headers).await else {
         return Err(StatusCode::UNAUTHORIZED);
     };
@@ -356,19 +352,19 @@ async fn save_snippet(
             if is_user_admin(&state, &user).await {
                 let uuid_exists: bool =
                     sqlx::query_scalar("SELECT COUNT(*) FROM snippets WHERE uuid = ?;")
-                        .bind(uuid)
+                        .bind(&uuid)
                         .fetch_one(&state.db)
                         .await
                         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
                 if !uuid_exists {
                     return Err(StatusCode::NOT_FOUND);
                 }
-                uuid.to_owned()
+                uuid
             } else {
                 let uuid_accessible: bool = sqlx::query_scalar(
                     "SELECT COUNT(*) FROM snippets WHERE uuid = ? AND owner = ?;",
                 )
-                .bind(uuid)
+                .bind(&uuid)
                 .bind(&user)
                 .fetch_one(&state.db)
                 .await
@@ -376,7 +372,7 @@ async fn save_snippet(
                 if !uuid_accessible {
                     return Err(StatusCode::UNAUTHORIZED);
                 }
-                uuid.to_owned()
+                uuid
             },
             false,
         ),
@@ -401,6 +397,13 @@ async fn save_snippet(
         Json(SaveSnippetResponse { uuid }),
     ))
 }
+
+// async fn fetch_snippet(
+//     State(state): State<AppState>,
+//     headers: HeaderMap,
+//     snippet: Json<SaveSnippetPayload>,
+// ) -> Result<(StatusCode, Json<SaveSnippetResponse>), StatusCode> {
+// }
 
 async fn compile_handler(
     Json(payload): Json<CompilePayload>,
