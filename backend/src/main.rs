@@ -70,7 +70,7 @@ async fn main() {
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
         .route("/api/logout_all", post(logout_all))
-        .route("/api/delete_user", delete(delete_user))
+        .route("/api/user", delete(delete_user))
         .route("/api/snippet", post(save_snippet))
         .route("/api/snippet/{uuid}", post(save_snippet))
         .with_state(state);
