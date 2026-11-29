@@ -6,7 +6,7 @@ use axum::{
     routing::{delete, get, post, put},
 };
 use serde::{Deserialize, Serialize};
-use sqlx::SqlitePool;
+use sqlx::{FromRow, SqlitePool};
 use std::borrow::Cow;
 use std::process::Stdio;
 use tokio::{io::AsyncWriteExt, process::Command};
@@ -72,6 +72,7 @@ async fn main() {
         .route("/api/logout/{target_session_id}", post(logout))
         .route("/api/logout_all", post(logout_all))
         .route("/api/logout_all/{target_user}", post(logout_all))
+        .route("/api/user", get(list_users))
         .route("/api/user/{target_user}", delete(delete_user))
         .route("/api/user/{target_user}/is_admin", put(update_admin_status))
         .route("/api/snippet", post(save_snippet))
@@ -369,6 +370,29 @@ async fn update_admin_status(
     }
 }
 
+#[derive(Serialize, FromRow, Debug)]
+struct UserMetadata {
+    username: String,
+    is_admin: bool,
+    created_at: i64,
+}
+async fn list_users(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<UserMetadata>>, StatusCode> {
+    refresh_session(&state, &headers).await;
+    if !is_cookie_admin(&state, &headers).await {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    let users = sqlx::query_as(
+        "SELECT username, is_admin, unixepoch(created_at) as created_at FROM users;",
+    )
+    .fetch_all(&state.db)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(users))
+}
+
 #[derive(Deserialize)]
 struct SaveSnippetPayload {
     is_public: bool,
@@ -440,7 +464,7 @@ async fn save_snippet(
     ))
 }
 
-#[derive(Serialize, sqlx::FromRow)]
+#[derive(Serialize, FromRow)]
 struct SnippetData {
     uuid: String,
     owner: String,

@@ -13,4 +13,4 @@ Endpoints
 - [x] Delete snippet
 - [x] Change admin status
 - [ ] Update interpreter
-- [ ] List all users
+- [x] List all users
