@@ -1,7 +1,8 @@
 CREATE TABLE IF NOT EXISTS users (
     username TEXT PRIMARY KEY, 
-    password_hash BLOB NOT NULL CHECK(length(password_hash) = 32),
-    is_admin INTEGER NOT NULL
+    password_hash TEXT NOT NULL,
+    is_admin INTEGER NOT NULL DEFAULT 0,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE TABLE IF NOT EXISTS snippets (

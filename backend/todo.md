@@ -12,3 +12,5 @@ Endpoints
 - [ ] Log out all
 - [ ] Change admin status
 - [ ] Update interpreter
+- [ ] List all users
+- [ ] List snippets

@@ -1,8 +1,17 @@
+use argon2::{Argon2, PasswordHasher};
 use axum::{Json, Router, extract::State, http::StatusCode, routing::post};
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use std::process::Stdio;
 use tokio::{io::AsyncWriteExt, process::Command};
+
+#[derive(thiserror::Error, Debug)]
+enum BackendError {
+    #[error("Database error: {0}")]
+    DbError(#[from] sqlx::Error),
+    #[error("Hash error: {0}")]
+    HashError(#[from] argon2::password_hash::Error),
+}
 
 #[derive(Deserialize, Clone, Copy)]
 #[serde(rename_all = "lowercase")]
@@ -55,12 +64,7 @@ async fn main() {
         .await
         .unwrap();
 
-    sqlx::query("INSERT OR IGNORE INTO users (username, password) VALUES (?, ?);")
-        .bind("asdfg")
-        .bind("asdfg")
-        .execute(&db)
-        .await
-        .unwrap();
+    affirm_admin_exists(&db).await.unwrap();
 
     let state = AppState { db };
 
@@ -74,6 +78,28 @@ async fn main() {
         .unwrap();
 
     axum::serve(listener, app).await.unwrap();
+}
+
+async fn affirm_admin_exists(db: &SqlitePool) -> Result<(), BackendError> {
+    let admin_count: u32 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE is_admin = 1;")
+        .fetch_one(db)
+        .await?;
+    if admin_count == 0 {
+        // No admins exist, create a default admin user
+        let default_admin_password = b"admin";
+        let argon = Argon2::default();
+        let password_hash = argon.hash_password(default_admin_password)?.to_string();
+        sqlx::query(
+            "
+            INSERT OR REPLACE INTO users (username, password_hash, is_admin)
+            VALUES ('admin', ?, 1);
+        ",
+        )
+        .bind(password_hash)
+        .execute(db)
+        .await?;
+    }
+    Ok(())
 }
 
 async fn login_handler(
