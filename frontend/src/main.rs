@@ -3,7 +3,7 @@
 
 struct App {
     state: AppState,
-    signon_key: Option<u64>,
+    signon_key: Option<String>,
     profile: Option<String>,
     target: Target,
     code: String,
@@ -39,6 +39,8 @@ impl App {
 }
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let mut next_state: Option<AppState> = None;
+
         match &mut self.state {
             AppState::Explorer => {
                 egui::Panel::top("settings_and_profile").show(ui, |ui| {
@@ -48,34 +50,22 @@ impl eframe::App for App {
                         ui.selectable_value(&mut self.target, Target::Uir, "UIR");
                         ui.selectable_value(&mut self.target, Target::Tir, "TIR");
                         if ui.button("Compile").clicked() {
-                            let agent = ureq::Agent::config_builder()
-                                .http_status_as_error(false)
-                                .build()
-                                .new_agent();
-                            let mut response = agent
-                                .post("http://localhost:3000/compile")
-                                .header("content-type", "application/json")
-                                .send(format!(
-                                    "{{\"code\": \"{}\", \"emit\": \"{}\"}}",
-                                    self.code.replace("\n", "\\n").replace("\"", "\\\""),
-                                    self.target.to_string()
-                                ))
-                                .unwrap();
-                            self.compiled = match response.status().as_u16() {
-                                x @ 200..=299 => response
-                                    .body_mut()
-                                    .read_to_string()
-                                    .map_err(OutputErr::ReqErr),
-                                422 => Err(OutputErr::Compiler(
-                                    response.body_mut().read_to_string().unwrap(),
-                                )),
-                                x => Err(OutputErr::ReqErr(ureq::Error::StatusCode(x))),
-                            }
+                            self.compiled = compile(&self.code, &self.target);
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             match &self.profile {
                                 Some(name) => ui.button(name),
-                                None => ui.button("Sign in"),
+                                None => {
+                                    let resp = ui.button("Sign in");
+                                    if resp.clicked() {
+                                        next_state = Some(AppState::Login {
+                                            username: String::new(),
+                                            password: String::new(),
+                                            error: None,
+                                        });
+                                    }
+                                    resp
+                                }
                             }
                         });
                     });
@@ -131,7 +121,62 @@ impl eframe::App for App {
                         });
                 });
             }
+            AppState::Login {
+                username,
+                password,
+                error,
+            } => {
+                let mut submit = false;
+                let mut cancel = false;
+
+                egui::CentralPanel::default().show(ui, |ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.heading("sign in");
+
+                        let user_resp =
+                            ui.add(egui::TextEdit::singleline(username).hint_text("Username"));
+                        let pass_resp = ui.add(
+                            egui::TextEdit::singleline(password)
+                                .password(true)
+                                .hint_text("Password"),
+                        );
+
+                        let enter = (user_resp.lost_focus() || pass_resp.lost_focus())
+                            && ui.input(|i| i.key_pressed(egui::Key::Enter));
+
+                        // ui.horizontal(|ui| {
+                        if ui.button("Sign in").clicked() || enter {
+                            submit = true;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            cancel = true;
+                        }
+                        // });
+
+                        if let Some(err) = error.as_ref() {
+                            ui.colored_label(egui::Color32::RED, err);
+                        }
+                    });
+                });
+
+                if cancel {
+                    next_state = Some(AppState::Explorer);
+                } else if submit {
+                    match do_login(username, password) {
+                        Ok(key) => {
+                            self.signon_key = key;
+                            self.profile = Some(username.clone());
+                            next_state = Some(AppState::Explorer);
+                        }
+                        Err(e) => *error = Some(e),
+                    }
+                }
+            }
             AppState::Profile { snippets } => todo!(),
+        }
+
+        if let Some(s) = next_state {
+            self.state = s;
         }
     }
 }
@@ -142,6 +187,11 @@ enum AppState {
     Explorer,
     Profile {
         snippets: Vec<Snippet>,
+    },
+    Login {
+        username: String,
+        password: String,
+        error: Option<String>,
     },
 }
 
@@ -196,4 +246,64 @@ fn main() -> eframe::Result {
         native_options,
         Box::new(|cc| Ok(Box::new(App::new(cc)))),
     )
+}
+fn compile(code: &str, target: &Target) -> Result<String, OutputErr> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .build()
+        .into();
+
+    let body = serde_json::json!({
+        "code": code,
+        "emit": target.to_string(),
+    })
+    .to_string();
+
+    let mut response = agent
+        .post("http://localhost:3000/compile")
+        .header("content-type", "application/json")
+        .send(body)
+        .map_err(OutputErr::ReqErr)?;
+
+    match response.status().as_u16() {
+        200..=299 => response
+            .body_mut()
+            .read_to_string()
+            .map_err(OutputErr::ReqErr),
+        422 => Err(OutputErr::Compiler(
+            response.body_mut().read_to_string().unwrap_or_default(),
+        )),
+        x => Err(OutputErr::ReqErr(ureq::Error::StatusCode(x))),
+    }
+}
+
+fn do_login(username: &str, password: &str) -> Result<Option<String>, String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .build()
+        .into();
+
+    let body = serde_json::json!({
+        "username": username,
+        "password": password,
+    })
+    .to_string();
+
+    let mut response = agent
+        .post("http://localhost:3000/login")
+        .header("content-type", "application/json")
+        .send(body)
+        .map_err(|e| format!("Request error: {e}"))?;
+
+    match response.status().as_u16() {
+        200..=299 => {
+            let text = response.body_mut().read_to_string().unwrap_or_default();
+            let key = serde_json::from_str::<serde_json::Value>(&text)
+                .ok()
+                .and_then(|v| v.get("token")?.as_str().map(str::to_owned));
+            Ok(key)
+        }
+        401 => Err("Invalid username or password".into()),
+        x => Err(format!("Server returned status {x}")),
+    }
 }
