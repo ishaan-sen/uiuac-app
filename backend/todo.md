@@ -8,7 +8,8 @@ Endpoints
 - [ ] Update password
 - [x] Delete account
 - [x] Save snippet
-- [ ] Fetch snippet
+- [x] Fetch snippet
+- [ ] List snippets
 - [ ] Delete snippet
 - [ ] Change admin status
 - [ ] Update interpreter

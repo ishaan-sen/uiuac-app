@@ -3,7 +3,7 @@ use axum::{
     Json, Router,
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
-    routing::{delete, post},
+    routing::{delete, get, post},
 };
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
@@ -73,6 +73,7 @@ async fn main() {
         .route("/api/user", delete(delete_user))
         .route("/api/snippet", post(save_snippet))
         .route("/api/snippet/{uuid}", post(save_snippet))
+        .route("/api/snippet/{uuid}", get(fetch_snippet))
         .with_state(state);
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:3000")
@@ -185,16 +186,11 @@ async fn get_cookie_user(state: &AppState, headers: &HeaderMap) -> Option<String
 }
 
 async fn get_cookie_user_impl(state: &AppState, cookie: &str) -> Option<String> {
-    if let Ok((user,)) = sqlx::query_as::<_, (String,)>(
-        "
-        SELECT user FROM sessions
-        WHERE cookie = ?
-        AND accessed_at >= datetime('now', '-10 minutes');
-    ",
-    )
-    .bind(cookie)
-    .fetch_one(&state.db)
-    .await
+    if let Ok((user,)) =
+        sqlx::query_as::<_, (String,)>("SELECT user FROM active_sessions WHERE cookie = ?;")
+            .bind(cookie)
+            .fetch_one(&state.db)
+            .await
     {
         Some(user)
     } else {
@@ -237,11 +233,15 @@ async fn refresh_session(state: &AppState, headers: &HeaderMap) {
         .get("Cookie")
         .and_then(|cookie_header| cookie_header.to_str().ok())
     {
-        let _ =
-            sqlx::query("UPDATE sessions SET accessed_at = CURRENT_TIMESTAMP WHERE cookie = ?;")
-                .bind(cookie)
-                .execute(&state.db)
-                .await;
+        let _ = sqlx::query(
+            "
+                UPDATE sessions SET accessed_at = CURRENT_TIMESTAMP
+                WHERE cookie in (SELECT cookie FROM active_sessions);
+            ",
+        )
+        .bind(cookie)
+        .execute(&state.db)
+        .await;
     }
 }
 
@@ -398,12 +398,43 @@ async fn save_snippet(
     ))
 }
 
-// async fn fetch_snippet(
-//     State(state): State<AppState>,
-//     headers: HeaderMap,
-//     snippet: Json<SaveSnippetPayload>,
-// ) -> Result<(StatusCode, Json<SaveSnippetResponse>), StatusCode> {
-// }
+#[derive(Serialize)]
+struct FetchSnippetResponse {
+    owner: String,
+    is_public: bool,
+    created_at: i64,
+    accessed_at: i64,
+    content: String,
+}
+async fn fetch_snippet(
+    State(state): State<AppState>,
+    Path(uuid): Path<String>,
+    headers: HeaderMap,
+) -> Result<Json<FetchSnippetResponse>, StatusCode> {
+    refresh_session(&state, &headers).await;
+    match match get_cookie_user(&state, &headers).await {
+        Some(user) if is_user_admin(&state, &user).await => {
+            sqlx::query_as("SELECT owner, is_public, unixepoch(created_at), unixepoch(accessed_at), content FROM snippets WHERE uuid = ?;")
+        }
+        Some(user) => {
+            sqlx::query_as("SELECT owner, is_public, unixepoch(created_at), unixepoch(accessed_at), content FROM snippets WHERE (is_public = 1 OR owner = ?) AND uuid = ?;")
+                .bind(user)
+        }
+        None => {
+            sqlx::query_as("SELECT owner, is_public, unixepoch(created_at), unixepoch(accessed_at), content FROM snippets WHERE is_public = 1 AND uuid = ?;")
+        }
+    }.bind(uuid).fetch_one(&state.db).await {
+        Ok((owner, is_public, created_at, accessed_at, content)) => Ok(Json(FetchSnippetResponse {
+            owner,
+            is_public,
+            created_at,
+            accessed_at,
+            content,
+        })),
+        Err(sqlx::Error::RowNotFound) => Err(StatusCode::UNAUTHORIZED),
+        _ => Err(StatusCode::INTERNAL_SERVER_ERROR),
+    }
+}
 
 async fn compile_handler(
     Json(payload): Json<CompilePayload>,

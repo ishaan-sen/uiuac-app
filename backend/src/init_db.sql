@@ -21,6 +21,10 @@ CREATE TABLE IF NOT EXISTS sessions (
     accessed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE VIEW active_sessions AS
+SELECT * FROM sessions
+WHERE accessed_at >= datetime('now', '-10 minutes');
+
 DROP TRIGGER IF EXISTS delete_old_sessions;
 CREATE TRIGGER delete_old_sessions
 AFTER INSERT ON sessions
