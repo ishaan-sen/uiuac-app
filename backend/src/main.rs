@@ -53,7 +53,7 @@ struct AppState {
 
 #[tokio::main]
 async fn main() {
-    let db = SqlitePool::connect("sqlite:users.db?mode=rwc")
+    let db = SqlitePool::connect("sqlite:database.db?mode=rwc")
         .await
         .unwrap();
 
@@ -442,6 +442,7 @@ async fn fetch_user(
 #[derive(Deserialize)]
 struct SaveSnippetPayload {
     is_public: bool,
+    title: String,
     content: String,
 }
 #[derive(Serialize)]
@@ -493,11 +494,12 @@ async fn save_snippet(
 
     sqlx::query(
         "
-            INSERT INTO snippets (uuid, owner, is_public, content)
-            VALUES (?, ?, ?, ?)
+            INSERT INTO snippets (uuid, owner, is_public, title, content)
+            VALUES (?, ?, ?, ?, ?)
             ON CONFLICT(uuid) DO UPDATE SET
                 owner = excluded.owner,
                 is_public = excluded.is_public,
+                title = excluded.title,
                 content = excluded.content,
                 accessed_at = CURRENT_TIMESTAMP;
         ",
@@ -505,6 +507,7 @@ async fn save_snippet(
     .bind(&uuid)
     .bind(user)
     .bind(snippet.is_public)
+    .bind(&snippet.title)
     .bind(&snippet.content)
     .execute(&state.db)
     .await
@@ -526,6 +529,7 @@ struct SnippetData {
     is_public: bool,
     created_at: i64,
     accessed_at: i64,
+    title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[sqlx(default)]
     content: Option<String>,
@@ -543,7 +547,7 @@ async fn fetch_snippet(
                     uuid, owner, is_public,
                     unixepoch(created_at) as created_at,
                     unixepoch(accessed_at) as accessed_at,
-                    content
+                    title, content
                 FROM snippets
                 WHERE uuid = ?;
             ",
@@ -554,7 +558,7 @@ async fn fetch_snippet(
                     uuid, owner, is_public,
                     unixepoch(created_at) as created_at,
                     unixepoch(accessed_at) as accessed_at,
-                    content
+                    title, content
                 FROM snippets
                 WHERE
                     (is_public = 1 OR owner = ?)
@@ -568,7 +572,7 @@ async fn fetch_snippet(
                     uuid, owner, is_public,
                     unixepoch(created_at) as created_at,
                     unixepoch(accessed_at) as accessed_at,
-                    content
+                    title, content
                 FROM snippets
                 WHERE is_public = 1 AND uuid = ?;
             ",
@@ -595,7 +599,8 @@ async fn list_snippets(
                 SELECT
                     uuid, owner, is_public,
                     unixepoch(created_at) as created_at,
-                    unixepoch(accessed_at) as accessed_at
+                    unixepoch(accessed_at) as accessed_at,
+                    title
                 FROM snippets;
             ",
         ),
@@ -604,7 +609,8 @@ async fn list_snippets(
                 SELECT
                     uuid, owner, is_public,
                     unixepoch(created_at) as created_at,
-                    unixepoch(accessed_at) as accessed_at
+                    unixepoch(accessed_at) as accessed_at,
+                    title
                 FROM snippets
                 WHERE is_public = 1 OR owner = ?;
             ",
@@ -615,7 +621,8 @@ async fn list_snippets(
                 SELECT
                     uuid, owner, is_public,
                     unixepoch(created_at) as created_at,
-                    unixepoch(accessed_at) as accessed_at
+                    unixepoch(accessed_at) as accessed_at,
+                    title
                 FROM snippets
                 WHERE is_public = 1;
             ",
@@ -647,9 +654,9 @@ async fn delete_snippet(
         Some(user) => {
             let result = sqlx::query(
                 "
-                DELETE FROM snippets
-                WHERE owner = ? AND uuid = ?;
-            ",
+                    DELETE FROM snippets
+                    WHERE owner = ? AND uuid = ?;
+                ",
             )
             .bind(user)
             .bind(uuid)
