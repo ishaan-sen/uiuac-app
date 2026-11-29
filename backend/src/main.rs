@@ -137,25 +137,24 @@ async fn login(
             .bind(&payload.username)
             .fetch_optional(&state.db)
             .await
-            .map_err(|_| dbg!(StatusCode::INTERNAL_SERVER_ERROR))?
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         && let parsed_hash =
             PasswordHash::new(&expected_hash).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         && match argon.verify_password(payload.password.as_bytes(), &parsed_hash) {
             Ok(_) => true,
             Err(argon2::password_hash::Error::PasswordInvalid) => false,
-            _ => return Err(dbg!(StatusCode::INTERNAL_SERVER_ERROR)),
+            _ => return Err(StatusCode::INTERNAL_SERVER_ERROR),
         }
     {
         let int: u128 = rand::random();
         let cookie = format!("{int:032x}");
-        dbg!(
-            sqlx::query("INSERT INTO sessions (cookie, user) VALUES (?, ?);",)
-                .bind(&cookie)
-                .bind(payload.username)
-                .execute(&state.db)
-                .await
-        )
-        .map_err(|_| dbg!(StatusCode::INTERNAL_SERVER_ERROR))?;
+
+        sqlx::query("INSERT INTO sessions (cookie, user) VALUES (?, ?);")
+            .bind(&cookie)
+            .bind(payload.username)
+            .execute(&state.db)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         Ok(Json(LoginResponse { cookie }))
     } else {
         Err(StatusCode::UNAUTHORIZED)
