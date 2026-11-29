@@ -152,8 +152,8 @@ async fn login(
     Json(payload): Json<LoginPayload>,
 ) -> Result<Json<LoginResponse>, StatusCode> {
     let argon = Argon2::default();
-    if let Some((expected_hash,)) =
-        sqlx::query_as::<_, (String,)>("SELECT password_hash FROM users WHERE username = ?;")
+    if let Some(expected_hash) =
+        sqlx::query_scalar::<_, String>("SELECT password_hash FROM users WHERE username = ?;")
             .bind(&payload.username)
             .fetch_optional(&state.db)
             .await
@@ -193,24 +193,19 @@ async fn get_cookie_user(state: &AppState, headers: &HeaderMap) -> Option<String
 }
 
 async fn get_cookie_user_impl(state: &AppState, cookie: &str) -> Option<String> {
-    if let Ok((user,)) =
-        sqlx::query_as::<_, (String,)>("SELECT user FROM active_sessions WHERE cookie = ?;")
-            .bind(cookie)
-            .fetch_one(&state.db)
-            .await
-    {
-        Some(user)
-    } else {
-        None
-    }
+    sqlx::query_scalar::<_, String>("SELECT user FROM active_sessions WHERE cookie = ?;")
+        .bind(cookie)
+        .fetch_one(&state.db)
+        .await
+        .ok()
 }
 
 async fn is_user_admin(state: &AppState, user: &str) -> bool {
-    sqlx::query_as::<_, (bool,)>("SELECT is_admin FROM users WHERE username = ?;")
+    sqlx::query_scalar("SELECT is_admin FROM users WHERE username = ?;")
         .bind(user)
         .fetch_one(&state.db)
         .await
-        .is_ok_and(|(x,)| x)
+        .unwrap_or(false)
 }
 
 async fn is_cookie_admin(state: &AppState, headers: &HeaderMap) -> bool {
@@ -273,12 +268,12 @@ async fn logout(
         && let Some(target_cookie) = match target_session_id {
             None => Some(Cow::from(cookie)),
             Some(Path(target_session_id)) => {
-                sqlx::query_as::<_, (String,)>("SELECT cookie FROM active_sessions WHERE id = ?;")
+                sqlx::query_scalar::<_, String>("SELECT cookie FROM active_sessions WHERE id = ?;")
                     .bind(target_session_id)
                     .fetch_one(&state.db)
                     .await
-                    .map(|(cookie,)| Cow::from(cookie))
                     .ok()
+                    .map(Cow::from)
             }
         }
         && is_authorized_for_cookie(&state, &headers, &target_cookie).await
