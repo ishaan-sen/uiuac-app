@@ -50,138 +50,7 @@ impl eframe::App for App {
         let mut next_state: Option<AppState> = None;
 
         match &mut self.state {
-            AppState::Explorer => {
-                egui::Panel::top("settings_and_profile").show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.selectable_value(&mut self.target, Target::Interpreter, "Interpreted");
-                        ui.selectable_value(&mut self.target, Target::Uasm, "Uasm");
-                        ui.selectable_value(&mut self.target, Target::Uir, "UIR");
-                        ui.selectable_value(&mut self.target, Target::Tir, "TIR");
-                        if ui.button("Compile").clicked() {
-                            let mut response = self
-                                .agent
-                                .post(API_BASE_URL.to_owned() + "/compile")
-                                .header("content-type", "application/json")
-                                .send_json(CompileRequest::new(
-                                    self.code.clone(),
-                                    self.target.clone(),
-                                ))
-                                .unwrap();
-                            self.compiled = match response.status().as_u16() {
-                                x @ 200..=299 => response
-                                    .body_mut()
-                                    .read_to_string()
-                                    .map_err(OutputErr::ReqErr),
-                                422 => Err(OutputErr::Compiler(
-                                    response.body_mut().read_to_string().unwrap(),
-                                )),
-                                x => Err(OutputErr::ReqErr(ureq::Error::StatusCode(x))),
-                            }
-                        }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let mut clear_profile = false;
-                            match &self.profile {
-                                Some(name) => {
-                                    let name_button = ui.button(name);
-                                    egui::Popup::from_toggle_button_response(&name_button).show(
-                                        |ui| {
-                                            if ui.button("Log out").clicked() {
-                                                if let Some(key) = self.signon_key.take() {
-                                                    let _ = do_logout(&self.agent, key);
-                                                }
-                                                clear_profile = true;
-                                            }
-                                            if ui.button("Log out all sessions").clicked() {
-                                                if let Some(key) = self.signon_key.take() {
-                                                    let _ = do_logout_all(&self.agent, key);
-                                                }
-                                                clear_profile = true;
-                                            }
-                                            if ui.button("Delete account").clicked()
-                                                && let Some(key) = self.signon_key.take()
-                                            {
-                                                let _ = do_delete_account(&self.agent, name, key);
-                                                clear_profile = true;
-                                            }
-                                        },
-                                    );
-                                }
-                                None => {
-                                    if ui.button("Register").clicked() {
-                                        next_state = Some(AppState::Register {
-                                            username: String::new(),
-                                            password: String::new(),
-                                            password_confirm: String::new(),
-                                            error: None,
-                                        });
-                                    }
-
-                                    if ui.button("Sign in").clicked() {
-                                        next_state = Some(AppState::Login {
-                                            username: String::new(),
-                                            password: String::new(),
-                                            error: None,
-                                        });
-                                    }
-                                }
-                            }
-                            if clear_profile {
-                                self.profile = None;
-                            }
-                        });
-                    });
-                });
-                egui::Panel::right("compiled")
-                    .default_size(ui.available_width() / 2.0)
-                    .show(ui, |ui| {
-                        ui.label("Compiled:");
-                        match &mut self.compiled {
-                            Ok(output) => {
-                                egui::ScrollArea::vertical()
-                                    .auto_shrink([false, false])
-                                    .show(ui, |ui| {
-                                        ui.add_sized(
-                                            ui.available_size(),
-                                            egui::TextEdit::multiline(output)
-                                                .code_editor()
-                                                .interactive(false),
-                                        )
-                                    });
-                            }
-                            Err(OutputErr::Compiler(err)) => {
-                                egui::ScrollArea::vertical()
-                                    .auto_shrink([false, false])
-                                    .show(ui, |ui| {
-                                        ui.add_sized(
-                                            ui.available_size(),
-                                            egui::TextEdit::multiline(
-                                                &mut strip_ansi_escapes::strip_str(err),
-                                            )
-                                            .code_editor()
-                                            .interactive(false),
-                                        )
-                                    });
-                            }
-                            Err(err) => {
-                                ui.add_sized(
-                                    ui.available_size(),
-                                    egui::Label::new(format!("{err}")),
-                                );
-                            }
-                        }
-                    });
-                egui::CentralPanel::default().show(ui, |ui| {
-                    ui.label("Code Editor:");
-                    egui::ScrollArea::vertical()
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            ui.add_sized(
-                                ui.available_size(),
-                                egui::TextEdit::multiline(&mut self.code).code_editor(),
-                            )
-                        });
-                });
-            }
+            AppState::Explorer => next_state = self.draw_explorer(ui),
             AppState::Login {
                 username,
                 password,
@@ -301,6 +170,135 @@ impl eframe::App for App {
         if let Some(s) = next_state {
             self.state = s;
         }
+    }
+}
+
+impl App {
+    fn draw_explorer(&mut self, ui: &mut egui::Ui) -> Option<AppState> {
+        let mut next_state = None;
+        egui::Panel::top("settings_and_profile").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut self.target, Target::Interpreter, "Interpreted");
+                ui.selectable_value(&mut self.target, Target::Uasm, "Uasm");
+                ui.selectable_value(&mut self.target, Target::Uir, "UIR");
+                ui.selectable_value(&mut self.target, Target::Tir, "TIR");
+                if ui.button("Compile").clicked() {
+                    let mut response = self
+                        .agent
+                        .post(API_BASE_URL.to_owned() + "/compile")
+                        .header("content-type", "application/json")
+                        .send_json(CompileRequest::new(self.code.clone(), self.target.clone()))
+                        .unwrap();
+                    self.compiled = match response.status().as_u16() {
+                        x @ 200..=299 => response
+                            .body_mut()
+                            .read_to_string()
+                            .map_err(OutputErr::ReqErr),
+                        422 => Err(OutputErr::Compiler(
+                            response.body_mut().read_to_string().unwrap(),
+                        )),
+                        x => Err(OutputErr::ReqErr(ureq::Error::StatusCode(x))),
+                    }
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let mut clear_profile = false;
+                    match &self.profile {
+                        Some(name) => {
+                            let name_button = ui.button(name);
+                            egui::Popup::from_toggle_button_response(&name_button).show(|ui| {
+                                if ui.button("Log out").clicked() {
+                                    if let Some(key) = self.signon_key.take() {
+                                        let _ = do_logout(&self.agent, key);
+                                    }
+                                    clear_profile = true;
+                                }
+                                if ui.button("Log out all sessions").clicked() {
+                                    if let Some(key) = self.signon_key.take() {
+                                        let _ = do_logout_all(&self.agent, key);
+                                    }
+                                    clear_profile = true;
+                                }
+                                if ui.button("Delete account").clicked()
+                                    && let Some(key) = self.signon_key.take()
+                                {
+                                    let _ = do_delete_account(&self.agent, name, key);
+                                    clear_profile = true;
+                                }
+                            });
+                        }
+                        None => {
+                            if ui.button("Register").clicked() {
+                                next_state = Some(AppState::Register {
+                                    username: String::new(),
+                                    password: String::new(),
+                                    password_confirm: String::new(),
+                                    error: None,
+                                });
+                            }
+
+                            if ui.button("Sign in").clicked() {
+                                next_state = Some(AppState::Login {
+                                    username: String::new(),
+                                    password: String::new(),
+                                    error: None,
+                                });
+                            }
+                        }
+                    }
+                    if clear_profile {
+                        self.profile = None;
+                    }
+                });
+            });
+        });
+        egui::Panel::right("compiled")
+            .default_size(ui.available_width() / 2.0)
+            .show(ui, |ui| {
+                ui.label("Compiled:");
+                match &mut self.compiled {
+                    Ok(output) => {
+                        egui::ScrollArea::vertical()
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                ui.add_sized(
+                                    ui.available_size(),
+                                    egui::TextEdit::multiline(output)
+                                        .code_editor()
+                                        .interactive(false),
+                                )
+                            });
+                    }
+                    Err(OutputErr::Compiler(err)) => {
+                        egui::ScrollArea::vertical()
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                ui.add_sized(
+                                    ui.available_size(),
+                                    egui::TextEdit::multiline(&mut strip_ansi_escapes::strip_str(
+                                        err,
+                                    ))
+                                    .code_editor()
+                                    .interactive(false),
+                                )
+                            });
+                    }
+                    Err(err) => {
+                        ui.add_sized(ui.available_size(), egui::Label::new(format!("{err}")));
+                    }
+                }
+            });
+        egui::CentralPanel::default().show(ui, |ui| {
+            ui.label("Code Editor:");
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.add_sized(
+                        ui.available_size(),
+                        egui::TextEdit::multiline(&mut self.code).code_editor(),
+                    )
+                });
+        });
+        next_state
     }
 }
 
