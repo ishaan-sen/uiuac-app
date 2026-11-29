@@ -3,7 +3,7 @@
 
 use serde::Serialize;
 
-const API_BASE_URL: &str = "http://localhost:3000";
+const API_BASE_URL: &str = "http://localhost:3000/api";
 
 struct App {
     state: AppState,
@@ -81,6 +81,12 @@ impl eframe::App for App {
                             match &self.profile {
                                 Some(name) => {
                                     ui.button(name);
+                                    if ui.button("Log out").clicked() {
+                                        do_logout(self.signon_key.clone().unwrap());
+                                    }
+                                    if ui.button("Log out all sessions").clicked() {
+                                        do_logout_all(self.signon_key.clone().unwrap());
+                                    }
                                 }
                                 None => {
                                     if ui.button("Register").clicked() {
@@ -426,4 +432,34 @@ fn do_register(username: &str, password: &str) -> Result<Option<String>, String>
         401 => Err("Invalid credentials (is your username already taken?)".into()),
         x => Err(format!("Server status {x}")),
     }
+}
+
+fn do_logout(cookie: String) -> Result<u16, String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .build()
+        .into();
+
+    let mut response = agent
+        .post(API_BASE_URL.to_owned() + "/logout")
+        .header("cookie", cookie)
+        .send_empty()
+        .map_err(|e| format!("Request error: {e}"))?;
+
+    Ok(response.status().as_u16())
+}
+
+fn do_logout_all(cookie: String) -> Result<u16, String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .build()
+        .into();
+
+    let mut response = agent
+        .post(API_BASE_URL.to_owned() + "/logout_all")
+        .header("cookie", cookie)
+        .send_empty()
+        .map_err(|e| format!("Request error: {e}"))?;
+
+    Ok(response.status().as_u16())
 }
