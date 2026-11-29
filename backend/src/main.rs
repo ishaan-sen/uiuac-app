@@ -20,8 +20,9 @@ enum BackendError {
 }
 
 #[derive(Deserialize, Clone, Copy)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 enum Emit {
+    Interpreted,
     Uir,
     Tir,
     Uasm,
@@ -30,6 +31,7 @@ enum Emit {
 impl Emit {
     fn as_str(&self) -> &'static str {
         match self {
+            Emit::Interpreted => "interpreted",
             Emit::Uir => "uir",
             Emit::Tir => "tir",
             Emit::Uasm => "uasm",
@@ -618,6 +620,10 @@ async fn delete_snippet(
 async fn compile_handler(
     Json(payload): Json<CompilePayload>,
 ) -> Result<String, (StatusCode, String)> {
+    if let Emit::Interpreted = payload.emit {
+        return run_interpreter(payload.code).await;
+    }
+
     let mut child = Command::new("uiuac")
         .args(["--emit", payload.emit.as_str(), "-"])
         .stdin(Stdio::piped())
