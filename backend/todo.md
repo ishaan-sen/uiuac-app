@@ -1,8 +1,8 @@
 Endpoints
 - [x] Compile
 - [ ] Run interpreter
-- [ ] Register
-- [ ] Log in
+- [x] Register
+- [x] Log in
 - [ ] Save snippet
 - [ ] Fetch snippet
 - [ ] Delete snippet

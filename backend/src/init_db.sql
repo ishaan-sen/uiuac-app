@@ -15,8 +15,15 @@ CREATE TABLE IF NOT EXISTS snippets (
 );
 
 CREATE TABLE IF NOT EXISTS sessions (
-    cookie TEXT PRIMARY KEY CHECK(length(cookie) = 36),
+    cookie TEXT PRIMARY KEY CHECK(length(cookie) = 32),
     user TEXT REFERENCES users(username),
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     accessed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE TRIGGER delete_old_sessions
+AFTER INSERT ON sessions
+BEGIN
+    DELETE FROM sessions
+    WHERE accessed_at < datetime('now', '-10 minutes');
+END;

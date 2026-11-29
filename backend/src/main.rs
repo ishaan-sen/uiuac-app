@@ -1,4 +1,4 @@
-use argon2::{Argon2, PasswordHasher};
+use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 use axum::{Json, Router, extract::State, http::StatusCode, routing::post};
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
@@ -42,17 +42,6 @@ struct AppState {
     db: SqlitePool,
 }
 
-#[derive(Deserialize)]
-struct LoginPayload {
-    username: String,
-    password: String,
-}
-
-#[derive(Serialize)]
-struct LoginResponse {
-    message: String,
-}
-
 #[tokio::main]
 async fn main() {
     let db = SqlitePool::connect("sqlite:users.db?mode=rwc")
@@ -71,7 +60,7 @@ async fn main() {
     let app = Router::new()
         .route("/api/compile", post(compile_handler))
         .route("/api/register", post(register))
-        .route("/api/login", post(login_handler))
+        .route("/api/login", post(login))
         .with_state(state);
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:3000")
@@ -118,41 +107,59 @@ async fn register(
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .to_string();
 
-    sqlx::query(
-        "
-        INSERT INTO users (username, password_hash)
-        VALUES (?, ?);
-    ",
-    )
-    .bind(payload.username)
-    .bind(password_hash)
-    .execute(&state.db)
-    .await
-    .map_err(|_| StatusCode::CONFLICT)?;
+    sqlx::query("INSERT INTO users (username, password_hash) VALUES (?, ?);")
+        .bind(payload.username)
+        .bind(password_hash)
+        .execute(&state.db)
+        .await
+        .map_err(|_| StatusCode::CONFLICT)?;
 
     Ok(StatusCode::CREATED)
 }
 
-async fn login_handler(
+#[derive(Deserialize)]
+struct LoginPayload {
+    username: String,
+    password: String,
+}
+
+#[derive(Serialize)]
+struct LoginResponse {
+    cookie: String,
+}
+async fn login(
     State(state): State<AppState>,
     Json(payload): Json<LoginPayload>,
 ) -> Result<Json<LoginResponse>, StatusCode> {
-    let result: Option<(String,)> =
-        sqlx::query_as("SELECT password FROM users WHERE username = ?;")
+    let argon = Argon2::default();
+    if let Some((expected_hash,)) =
+        sqlx::query_as::<_, (String,)>("SELECT password_hash FROM users WHERE username = ?;")
             .bind(&payload.username)
             .fetch_optional(&state.db)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-
-    if let Some((stored_password,)) = result
-        && stored_password == payload.password
+            .map_err(|_| dbg!(StatusCode::INTERNAL_SERVER_ERROR))?
+        && let parsed_hash =
+            PasswordHash::new(&expected_hash).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        && match argon.verify_password(payload.password.as_bytes(), &parsed_hash) {
+            Ok(_) => true,
+            Err(argon2::password_hash::Error::PasswordInvalid) => false,
+            _ => return Err(dbg!(StatusCode::INTERNAL_SERVER_ERROR)),
+        }
     {
-        return Ok(Json(LoginResponse {
-            message: payload.username.to_string(),
-        }));
+        let int: u128 = rand::random();
+        let cookie = format!("{int:032x}");
+        dbg!(
+            sqlx::query("INSERT INTO sessions (cookie, user) VALUES (?, ?);",)
+                .bind(&cookie)
+                .bind(payload.username)
+                .execute(&state.db)
+                .await
+        )
+        .map_err(|_| dbg!(StatusCode::INTERNAL_SERVER_ERROR))?;
+        Ok(Json(LoginResponse { cookie }))
+    } else {
+        Err(StatusCode::UNAUTHORIZED)
     }
-
-    Err(StatusCode::UNAUTHORIZED)
 }
 
 async fn compile_handler(
