@@ -65,6 +65,7 @@ async fn main() {
     let app = Router::new()
         .route("/api/compile", post(compile_handler))
         .route("/api/register", post(register))
+        .route("/api/authenticate", axum::routing::head(login))
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
         .route("/api/logout_all", post(logout_all))
@@ -168,6 +169,30 @@ async fn login(
     }
 }
 
+async fn get_cookie_user(state: &AppState, headers: &HeaderMap) -> Option<String> {
+    if let Some(cookie) = headers
+        .get("Cookie")
+        .and_then(|cookie_header| cookie_header.to_str().ok())
+        && let Some((user,)) =
+            sqlx::query_as::<_, (String,)>("SELECT user FROM sessions WHERE cookie = ?;")
+                .bind(cookie)
+                .fetch_one(&state.db)
+                .await
+                .ok()
+    {
+        Some(user)
+    } else {
+        None
+    }
+}
+
+async fn authenticate(State(state): State<AppState>, headers: HeaderMap) -> StatusCode {
+    match get_cookie_user(&state, &headers).await {
+        Some(_) => StatusCode::OK,
+        None => StatusCode::UNAUTHORIZED,
+    }
+}
+
 async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Result<(), StatusCode> {
     if let Some(cookie) = headers
         .get("Cookie")
@@ -185,16 +210,7 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Result<(),
 }
 
 async fn logout_all(State(state): State<AppState>, headers: HeaderMap) -> Result<(), StatusCode> {
-    if let Some(cookie) = headers
-        .get("Cookie")
-        .and_then(|cookie_header| cookie_header.to_str().ok())
-        && let Some((user,)) =
-            sqlx::query_as::<_, (String,)>("SELECT user FROM sessions WHERE cookie = ?;")
-                .bind(cookie)
-                .fetch_one(&state.db)
-                .await
-                .ok()
-    {
+    if let Some(user) = get_cookie_user(&state, &headers).await {
         sqlx::query("DELETE FROM sessions WHERE user = ?;")
             .bind(user)
             .execute(&state.db)
