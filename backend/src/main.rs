@@ -72,7 +72,7 @@ async fn main() {
         .route("/api/logout/{target_session_id}", post(logout))
         .route("/api/logout_all", post(logout_all))
         .route("/api/logout_all/{target_user}", post(logout_all))
-        .route("/api/user", delete(delete_user))
+        .route("/api/user/{target_user}", delete(delete_user))
         .route("/api/snippet", post(save_snippet))
         .route("/api/snippet/{uuid}", put(save_snippet))
         .route("/api/snippet", get(list_snippets))
@@ -318,16 +318,17 @@ async fn logout_all(
     }
 }
 
-async fn delete_user(State(state): State<AppState>, headers: HeaderMap) -> StatusCode {
+async fn delete_user(
+    State(state): State<AppState>,
+    target_user: Option<Path<String>>,
+    headers: HeaderMap,
+) -> StatusCode {
     refresh_session(&state, &headers).await;
-    if let Some(target_user) = match headers.get("Target-User") {
-        None => get_cookie_user(&state, &headers).await.map(Cow::from),
-        Some(target_user_header) if let Ok(target_user) = target_user_header.to_str() => {
-            is_authorized_for_user(&state, &headers, target_user)
-                .await
-                .then(|| Cow::from(target_user))
-        }
-        _ => None,
+    if let Some(target_user) = match target_user {
+        None => get_cookie_user(&state, &headers).await,
+        Some(Path(target_user)) => is_authorized_for_user(&state, &headers, &target_user)
+            .await
+            .then_some(target_user),
     } {
         match sqlx::query("DELETE FROM users WHERE username = ?;")
             .bind(target_user)
