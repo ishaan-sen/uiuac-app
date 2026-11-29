@@ -3,6 +3,8 @@
 
 use serde::Serialize;
 
+const API_BASE_URL: &str = "http://localhost:3000";
+
 struct App {
     state: AppState,
     signon_key: Option<String>,
@@ -57,7 +59,7 @@ impl eframe::App for App {
                                 .build()
                                 .new_agent();
                             let mut response = agent
-                                .post("http://localhost:3000/compile")
+                                .post(API_BASE_URL.to_owned() + "/compile")
                                 .header("content-type", "application/json")
                                 .send_json(CompileRequest::new(
                                     self.code.clone(),
@@ -287,20 +289,20 @@ fn do_login(username: &str, password: &str) -> Result<Option<String>, String> {
     .to_string();
 
     let mut response = agent
-        .post("http://localhost:3000/login")
+        .post(API_BASE_URL.to_owned() + "/login")
         .header("content-type", "application/json")
         .send(body)
         .map_err(|e| format!("Request error: {e}"))?;
 
     match response.status().as_u16() {
-        200..=299 => {
+        200 => {
             let text = response.body_mut().read_to_string().unwrap_or_default();
             let key = serde_json::from_str::<serde_json::Value>(&text)
                 .ok()
                 .and_then(|v| v.get("token")?.as_str().map(str::to_owned));
             Ok(key)
         }
-        401 => Err("Invalid username or password".into()),
-        x => Err(format!("Server returned status {x}")),
+        401 => Err("Invalid credentials".into()),
+        x => Err(format!("Server status {x}")),
     }
 }
