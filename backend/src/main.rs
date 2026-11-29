@@ -69,8 +69,9 @@ async fn main() {
     let state = AppState { db };
 
     let app = Router::new()
-        .route("/login", post(login_handler))
-        .route("/compile", post(compile_handler))
+        .route("/api/compile", post(compile_handler))
+        .route("/api/register", post(register))
+        .route("/api/login", post(login_handler))
         .with_state(state);
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:3000")
@@ -100,6 +101,36 @@ async fn affirm_admin_exists(db: &SqlitePool) -> Result<(), BackendError> {
         .await?;
     }
     Ok(())
+}
+
+#[derive(Deserialize)]
+struct RegisterPayload {
+    username: String,
+    password: String,
+}
+async fn register(
+    State(state): State<AppState>,
+    Json(payload): Json<RegisterPayload>,
+) -> Result<StatusCode, StatusCode> {
+    let argon = Argon2::default();
+    let password_hash = argon
+        .hash_password(payload.password.as_bytes())
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .to_string();
+
+    sqlx::query(
+        "
+        INSERT INTO users (username, password_hash)
+        VALUES (?, ?);
+    ",
+    )
+    .bind(payload.username)
+    .bind(password_hash)
+    .execute(&state.db)
+    .await
+    .map_err(|_| StatusCode::CONFLICT)?;
+
+    Ok(StatusCode::CREATED)
 }
 
 async fn login_handler(
