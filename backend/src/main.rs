@@ -1,5 +1,10 @@
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
-use axum::{Json, Router, extract::State, http::StatusCode, routing::post};
+use axum::{
+    Json, Router,
+    extract::State,
+    http::{HeaderMap, StatusCode},
+    routing::post,
+};
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use std::process::Stdio;
@@ -61,6 +66,8 @@ async fn main() {
         .route("/api/compile", post(compile_handler))
         .route("/api/register", post(register))
         .route("/api/login", post(login))
+        .route("/api/logout", post(logout))
+        .route("/api/logout_all", post(logout_all))
         .with_state(state);
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:3000")
@@ -156,6 +163,44 @@ async fn login(
             .await
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         Ok(Json(LoginResponse { cookie }))
+    } else {
+        Err(StatusCode::UNAUTHORIZED)
+    }
+}
+
+async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Result<(), StatusCode> {
+    if let Some(cookie) = headers
+        .get("Cookie")
+        .and_then(|cookie_header| cookie_header.to_str().ok())
+        && sqlx::query("DELETE FROM sessions WHERE cookie = ?;")
+            .bind(cookie)
+            .execute(&state.db)
+            .await
+            .is_ok()
+    {
+        Ok(())
+    } else {
+        Err(StatusCode::UNAUTHORIZED)
+    }
+}
+
+async fn logout_all(State(state): State<AppState>, headers: HeaderMap) -> Result<(), StatusCode> {
+    if let Some(cookie) = headers
+        .get("Cookie")
+        .and_then(|cookie_header| cookie_header.to_str().ok())
+        && let Some((user,)) =
+            sqlx::query_as::<_, (String,)>("SELECT user FROM sessions WHERE cookie = ?;")
+                .bind(cookie)
+                .fetch_one(&state.db)
+                .await
+                .ok()
+    {
+        sqlx::query("DELETE FROM sessions WHERE user = ?;")
+            .bind(user)
+            .execute(&state.db)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        Ok(())
     } else {
         Err(StatusCode::UNAUTHORIZED)
     }

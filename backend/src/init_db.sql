@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     accessed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+DROP TRIGGER IF EXISTS delete_old_sessions;
 CREATE TRIGGER delete_old_sessions
 AFTER INSERT ON sessions
 BEGIN

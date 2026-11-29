@@ -3,13 +3,13 @@ Endpoints
 - [ ] Run interpreter
 - [x] Register
 - [x] Log in
+- [x] Log out
+- [x] Log out all
 - [ ] Save snippet
 - [ ] Fetch snippet
 - [ ] Delete snippet
 - [ ] Update password
 - [ ] Delete account
-- [ ] Log out
-- [ ] Log out all
 - [ ] Change admin status
 - [ ] Update interpreter
 - [ ] List all users
