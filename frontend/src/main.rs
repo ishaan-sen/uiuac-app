@@ -16,17 +16,25 @@ struct App {
     agent: Agent,
     profile: Option<Profile>,
     target: Target,
+    snippet_uuid: Option<String>,
+    snippet_title: String,
+    snippet_is_public: bool,
+    snippet_modified: bool,
     code: String,
     compiled: Result<String, OutputErr>,
 }
 impl Default for App {
     fn default() -> Self {
         Self {
-            state: Default::default(),
+            state: AppState::default(),
             agent: ureq::agent(),
-            profile: Default::default(),
-            target: Default::default(),
-            code: Default::default(),
+            profile: None,
+            snippet_uuid: None,
+            snippet_title: "Untitled".to_owned(),
+            snippet_is_public: false,
+            snippet_modified: false,
+            target: Target::default(),
+            code: String::new(),
             compiled: Err(OutputErr::NoCode),
         }
     }
@@ -419,52 +427,104 @@ impl App {
                     }
                 });
             });
+
+            if self.profile.is_some() {
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(!self.code.is_empty(), egui::Button::new("Save new"))
+                        .clicked()
+                    {
+                        let snippet_data = SnippetData {
+                            is_public: self.snippet_is_public,
+                            title: &self.snippet_title,
+                            content: &self.code,
+                        };
+                        if let Ok(response) = self
+                            .agent
+                            .post(format!("{API_BASE_URL}/snippet"))
+                            .send_json(snippet_data)
+                            && let Ok(value) = response.into_body().read_json::<serde_json::Value>()
+                            && let Some(uuid) = value.get("uuid")
+                            && let Some(uuid) = uuid.as_str()
+                        {
+                            self.snippet_uuid = Some(uuid.to_owned());
+                            self.snippet_modified = false;
+                        }
+                    }
+                    if ui
+                        .add_enabled(
+                            !self.code.is_empty()
+                                && self.snippet_uuid.is_some()
+                                && self.snippet_modified,
+                            egui::Button::new("Save"),
+                        )
+                        .clicked()
+                        && let Some(uuid) = &self.snippet_uuid
+                    {
+                        let snippet_data = SnippetData {
+                            is_public: self.snippet_is_public,
+                            title: &self.snippet_title,
+                            content: &self.code,
+                        };
+                        if self
+                            .agent
+                            .post(format!("{API_BASE_URL}/snippet/{}", uuid))
+                            .send_json(snippet_data)
+                            .is_ok()
+                        {
+                            self.snippet_modified = false;
+                        }
+                    }
+                    ui.text_edit_singleline(&mut self.snippet_title);
+                    ui.checkbox(&mut self.snippet_is_public, "Public");
+                    if let Some(uuid) = &self.snippet_uuid {
+                        ui.separator();
+                        ui.label(uuid);
+                    }
+                });
+            }
         });
         egui::Panel::right("compiled")
             .default_size(ui.available_width() / 2.0)
-            .show(ui, |ui| {
-                ui.label("Compiled:");
-                match &mut self.compiled {
-                    Ok(output) => {
-                        egui::ScrollArea::vertical()
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| {
-                                ui.add_sized(
-                                    ui.available_size(),
-                                    egui::TextEdit::multiline(output)
-                                        .code_editor()
-                                        .interactive(false),
-                                )
-                            });
-                    }
-                    Err(OutputErr::Compiler(err)) => {
-                        egui::ScrollArea::vertical()
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| {
-                                ui.add_sized(
-                                    ui.available_size(),
-                                    egui::TextEdit::multiline(&mut strip_ansi_escapes::strip_str(
-                                        err,
-                                    ))
+            .show(ui, |ui| match &mut self.compiled {
+                Ok(output) => {
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.add_sized(
+                                ui.available_size(),
+                                egui::TextEdit::multiline(output)
                                     .code_editor()
                                     .interactive(false),
-                                )
-                            });
-                    }
-                    Err(err) => {
-                        ui.add_sized(ui.available_size(), egui::Label::new(format!("{err}")));
-                    }
+                            )
+                        });
+                }
+                Err(OutputErr::Compiler(err)) => {
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.add_sized(
+                                ui.available_size(),
+                                egui::TextEdit::multiline(&mut strip_ansi_escapes::strip_str(err))
+                                    .code_editor()
+                                    .interactive(false),
+                            )
+                        });
+                }
+                Err(err) => {
+                    ui.add_sized(ui.available_size(), egui::Label::new(format!("{err}")));
                 }
             });
         egui::CentralPanel::default().show(ui, |ui| {
-            ui.label("Code Editor:");
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    ui.add_sized(
-                        ui.available_size(),
-                        egui::TextEdit::multiline(&mut self.code).code_editor(),
-                    )
+                    self.snippet_modified |= ui
+                        .add_sized(
+                            ui.available_size(),
+                            egui::TextEdit::multiline(&mut self.code).code_editor(),
+                        )
+                        .changed()
                 });
         });
         next_state
@@ -678,4 +738,11 @@ fn list_sessions(agent: &Agent) -> Option<Vec<SessionMetadata>> {
     } else {
         None
     }
+}
+
+#[derive(Serialize)]
+struct SnippetData<'a> {
+    is_public: bool,
+    title: &'a str,
+    content: &'a str,
 }
