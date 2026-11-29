@@ -10,7 +10,7 @@ Endpoints
 - [x] Save snippet
 - [x] Fetch snippet
 - [x] List snippets
-- [ ] Delete snippet
+- [x] Delete snippet
 - [ ] Change admin status
 - [ ] Update interpreter
 - [ ] List all users

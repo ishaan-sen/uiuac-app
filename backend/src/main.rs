@@ -75,6 +75,7 @@ async fn main() {
         .route("/api/snippet/{uuid}", post(save_snippet))
         .route("/api/snippet", get(list_snippets))
         .route("/api/snippet/{uuid}", get(fetch_snippet))
+        .route("/api/snippet/{uuid}", delete(delete_snippet))
         .with_state(state);
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:3000")
@@ -526,6 +527,44 @@ async fn list_snippets(
     )
     .collect();
     Ok(Json(output))
+}
+
+async fn delete_snippet(
+    State(state): State<AppState>,
+    Path(uuid): Path<String>,
+    headers: HeaderMap,
+) -> Result<StatusCode, StatusCode> {
+    refresh_session(&state, &headers).await;
+    match get_cookie_user(&state, &headers).await {
+        Some(user) if is_user_admin(&state, &user).await => {
+            let result = sqlx::query("DELETE FROM snippets WHERE uuid = ?;")
+                .bind(uuid)
+                .execute(&state.db)
+                .await
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            if result.rows_affected() == 0 {
+                return Err(StatusCode::NOT_FOUND);
+            }
+        }
+        Some(user) => {
+            let result = sqlx::query(
+                "
+                DELETE FROM snippets
+                WHERE owner = ? AND uuid = ?;
+            ",
+            )
+            .bind(user)
+            .bind(uuid)
+            .execute(&state.db)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            if result.rows_affected() == 0 {
+                return Err(StatusCode::UNAUTHORIZED);
+            }
+        }
+        None => return Err(StatusCode::UNAUTHORIZED),
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn compile_handler(
