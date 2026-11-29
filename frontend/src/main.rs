@@ -205,19 +205,20 @@ impl App {
                             let name_button = ui.button(name);
                             egui::Popup::from_toggle_button_response(&name_button).show(|ui| {
                                 if ui.button("Log out").clicked()
-                                    && let Ok(_) = do_logout(&self.agent)
+                                    && let Ok(_) | Err(StatusCode(401)) = do_logout(&self.agent)
                                 {
                                     clear_profile = true;
                                 }
 
                                 if ui.button("Log out all sessions").clicked()
-                                    && let Ok(_) = do_logout_all(&self.agent)
+                                    && let Ok(_) | Err(StatusCode(401)) = do_logout_all(&self.agent)
                                 {
                                     clear_profile = true;
                                 }
 
                                 if ui.button("Delete account").clicked()
-                                    && let Ok(_) = do_delete_account(&self.agent, name)
+                                    && let Ok(_) | Err(StatusCode(401)) =
+                                        do_delete_account(&self.agent, name)
                                 {
                                     clear_profile = true;
                                 }
@@ -424,32 +425,23 @@ fn do_register(agent: &Agent, username: &str, password: &str) -> Result<(), Stri
         })
 }
 
-fn do_logout(agent: &Agent) -> Result<u16, String> {
-    match agent.post(format!("{API_BASE_URL}/logout")).send_empty() {
-        Ok(resp) => Ok(resp.status().as_u16()),
-        Err(StatusCode(401)) => Err("unauthorized".to_string()),
-        Err(e) => Err(e.to_string()),
-    }
+fn do_logout(agent: &Agent) -> Result<u16, ureq::Error> {
+    agent
+        .post(format!("{API_BASE_URL}/logout"))
+        .send_empty()
+        .map(|response| response.status().as_u16())
 }
 
-fn do_logout_all(agent: &Agent) -> Result<u16, String> {
-    match agent
+fn do_logout_all(agent: &Agent) -> Result<u16, ureq::Error> {
+    agent
         .post(format!("{API_BASE_URL}/logout_all"))
         .send_empty()
-    {
-        Ok(resp) => Ok(resp.status().as_u16()),
-        Err(StatusCode(401)) => Err("unauthorized".to_string()),
-        Err(e) => Err(e.to_string()),
-    }
+        .map(|response| response.status().as_u16())
 }
 
-fn do_delete_account(agent: &Agent, username: &str) -> Result<u16, String> {
-    match agent
+fn do_delete_account(agent: &Agent, username: &str) -> Result<u16, ureq::Error> {
+    agent
         .delete(format!("{API_BASE_URL}/user/{username}"))
         .call()
-    {
-        Ok(resp) => Ok(resp.status().as_u16()),
-        Err(StatusCode(401)) => Err("unauthorized".to_string()),
-        Err(e) => Err(e.to_string()),
-    }
+        .map(|response| response.status().as_u16())
 }
