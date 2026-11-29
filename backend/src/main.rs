@@ -22,7 +22,7 @@ enum BackendError {
 #[derive(Deserialize, Clone, Copy)]
 #[serde(rename_all = "snake_case")]
 enum Emit {
-    Interpreted,
+    Interpreter,
     Uir,
     Tir,
     Uasm,
@@ -31,7 +31,7 @@ enum Emit {
 impl Emit {
     fn as_str(&self) -> &'static str {
         match self {
-            Emit::Interpreted => "interpreted",
+            Emit::Interpreter => "interpreted",
             Emit::Uir => "uir",
             Emit::Tir => "tir",
             Emit::Uasm => "uasm",
@@ -68,6 +68,7 @@ async fn main() {
     let app = Router::new()
         .route("/api/compile", post(compile_handler))
         .route("/api/interpret", post(run_interpreter))
+        .route("/api/format", post(format_code))
         .route("/api/register", post(register))
         .route("/api/authenticate", axum::routing::head(authenticate))
         .route("/api/login", post(login))
@@ -620,7 +621,7 @@ async fn delete_snippet(
 async fn compile_handler(
     Json(payload): Json<CompilePayload>,
 ) -> Result<String, (StatusCode, String)> {
-    if let Emit::Interpreted = payload.emit {
+    if let Emit::Interpreter = payload.emit {
         return run_interpreter(payload.code).await;
     }
 
@@ -677,4 +678,10 @@ async fn run_interpreter(payload: String) -> Result<String, (StatusCode, String)
         }
         Err(err) => Err((StatusCode::UNPROCESSABLE_ENTITY, err.to_string())),
     }
+}
+
+async fn format_code(payload: String) -> Result<String, (StatusCode, String)> {
+    uiua::format::format_str(&payload, &uiua::format::FormatConfig::default())
+        .map(|output| output.output)
+        .map_err(|err| (StatusCode::UNPROCESSABLE_ENTITY, err.to_string()))
 }
