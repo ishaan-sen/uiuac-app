@@ -15,7 +15,8 @@ CREATE TABLE IF NOT EXISTS snippets (
 );
 
 CREATE TABLE IF NOT EXISTS sessions (
-    cookie TEXT PRIMARY KEY CHECK(length(cookie) = 32),
+    id TEXT PRIMARY KEY NOT NULL DEFAULT (lower(hex(randomblob(16)))),
+    cookie TEXT UNIQUE NOT NULL CHECK(length(cookie) = 32),
     user TEXT REFERENCES users(username) ON DELETE CASCADE,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     accessed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP

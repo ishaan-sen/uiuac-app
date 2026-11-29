@@ -69,7 +69,9 @@ async fn main() {
         .route("/api/authenticate", axum::routing::head(authenticate))
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
+        .route("/api/logout/{target_session_id}", post(logout))
         .route("/api/logout_all", post(logout_all))
+        .route("/api/logout_all/{target_user}", post(logout_all))
         .route("/api/user", delete(delete_user))
         .route("/api/snippet", post(save_snippet))
         .route("/api/snippet/{uuid}", post(save_snippet))
@@ -253,27 +255,34 @@ async fn refresh_session(state: &AppState, headers: &HeaderMap) {
 async fn authenticate(State(state): State<AppState>, headers: HeaderMap) -> StatusCode {
     refresh_session(&state, &headers).await;
     match get_cookie_user(&state, &headers).await {
-        Some(_) => StatusCode::OK,
+        Some(_) => StatusCode::NO_CONTENT,
         None => StatusCode::UNAUTHORIZED,
     }
 }
 
-async fn logout(State(state): State<AppState>, headers: HeaderMap) -> StatusCode {
+async fn logout(
+    State(state): State<AppState>,
+    target_session_id: Option<Path<String>>,
+    headers: HeaderMap,
+) -> StatusCode {
     refresh_session(&state, &headers).await;
     if let Some(cookie) = headers
         .get("Cookie")
         .and_then(|cookie_header| cookie_header.to_str().ok())
-        && let Some(target_cookie) = match headers.get("Target-Cookie") {
-            None => Some(cookie),
-            Some(target_cookie_header) if let Ok(target_cookie) = target_cookie_header.to_str() => {
-                is_authorized_for_cookie(&state, &headers, target_cookie)
+        && let Some(target_cookie) = match target_session_id {
+            None => Some(Cow::from(cookie)),
+            Some(Path(target_session_id)) => {
+                sqlx::query_as::<_, (String,)>("SELECT cookie FROM active_sessions WHERE id = ?;")
+                    .bind(target_session_id)
+                    .fetch_one(&state.db)
                     .await
-                    .then_some(target_cookie)
+                    .map(|(cookie,)| Cow::from(cookie))
+                    .ok()
             }
-            _ => None,
         }
+        && is_authorized_for_cookie(&state, &headers, &target_cookie).await
         && sqlx::query("DELETE FROM sessions WHERE cookie = ?;")
-            .bind(target_cookie)
+            .bind(&target_cookie)
             .execute(&state.db)
             .await
             .is_ok()
@@ -284,16 +293,17 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap) -> StatusCode
     }
 }
 
-async fn logout_all(State(state): State<AppState>, headers: HeaderMap) -> StatusCode {
+async fn logout_all(
+    State(state): State<AppState>,
+    target_user: Option<Path<String>>,
+    headers: HeaderMap,
+) -> StatusCode {
     refresh_session(&state, &headers).await;
-    if let Some(target_user) = match headers.get("Target-User") {
-        None => get_cookie_user(&state, &headers).await.map(Cow::from),
-        Some(target_user_header) if let Ok(target_user) = target_user_header.to_str() => {
-            is_authorized_for_user(&state, &headers, target_user)
-                .await
-                .then(|| Cow::from(target_user))
-        }
-        _ => None,
+    if let Some(target_user) = match target_user {
+        None => get_cookie_user(&state, &headers).await,
+        Some(Path(target_user)) => is_authorized_for_user(&state, &headers, &target_user)
+            .await
+            .then_some(target_user),
     } {
         match sqlx::query("DELETE FROM sessions WHERE user = ?;")
             .bind(target_user)
