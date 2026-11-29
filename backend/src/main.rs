@@ -73,6 +73,7 @@ async fn main() {
         .route("/api/logout_all", post(logout_all))
         .route("/api/logout_all/{target_user}", post(logout_all))
         .route("/api/user/{target_user}", delete(delete_user))
+        .route("/api/user/{target_user}/is_admin", put(update_admin_status))
         .route("/api/snippet", post(save_snippet))
         .route("/api/snippet/{uuid}", put(save_snippet))
         .route("/api/snippet", get(list_snippets))
@@ -210,7 +211,6 @@ async fn is_user_admin(state: &AppState, user: &str) -> bool {
         .is_ok_and(|(x,)| x)
 }
 
-/*
 async fn is_cookie_admin(state: &AppState, headers: &HeaderMap) -> bool {
     if let Some(user) = get_cookie_user(state, headers).await {
         is_user_admin(state, &user).await
@@ -218,7 +218,6 @@ async fn is_cookie_admin(state: &AppState, headers: &HeaderMap) -> bool {
         false
     }
 }
-*/
 
 async fn is_authorized_for_user(state: &AppState, headers: &HeaderMap, user: &str) -> bool {
     let Some(this_user) = get_cookie_user(state, headers).await else {
@@ -340,6 +339,33 @@ async fn delete_user(
         }
     } else {
         StatusCode::UNAUTHORIZED
+    }
+}
+
+async fn update_admin_status(
+    State(state): State<AppState>,
+    Path(target_user): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<bool>,
+) -> StatusCode {
+    refresh_session(&state, &headers).await;
+    if !is_cookie_admin(&state, &headers).await {
+        return StatusCode::UNAUTHORIZED;
+    }
+    match sqlx::query("UPDATE users SET is_admin = ? WHERE username = ?;")
+        .bind(body)
+        .bind(&target_user)
+        .execute(&state.db)
+        .await
+    {
+        Ok(result) => {
+            if result.rows_affected() == 0 {
+                StatusCode::NOT_FOUND
+            } else {
+                StatusCode::NO_CONTENT
+            }
+        }
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }
 

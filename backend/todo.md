@@ -11,7 +11,6 @@ Endpoints
 - [x] Fetch snippet
 - [x] List snippets
 - [x] Delete snippet
-- [ ] Change admin status
+- [x] Change admin status
 - [ ] Update interpreter
 - [ ] List all users
-- [ ] List snippets
