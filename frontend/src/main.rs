@@ -1,6 +1,8 @@
 #![allow(unused_variables)]
 #![allow(dead_code)]
 
+use serde::Serialize;
+
 struct App {
     state: AppState,
     signon_key: Option<u64>,
@@ -55,10 +57,9 @@ impl eframe::App for App {
                             let mut response = agent
                                 .post("http://localhost:3000/compile")
                                 .header("content-type", "application/json")
-                                .send(format!(
-                                    "{{\"code\": \"{}\", \"emit\": \"{}\"}}",
-                                    self.code.replace("\n", "\\n").replace("\"", "\\\""),
-                                    self.target.to_string()
+                                .send_json(CompileRequest::new(
+                                    self.code.clone(),
+                                    self.target.clone(),
                                 ))
                                 .unwrap();
                             self.compiled = match response.status().as_u16() {
@@ -149,9 +150,12 @@ enum AppState {
 struct Snippet {
     name: String,
     contents: String,
+    created_at: String,
+    accessed_at: String,
 }
 
-#[derive(Default, PartialEq)]
+#[derive(Default, PartialEq, Serialize, Clone)]
+#[serde(rename_all = "snake_case")]
 enum Target {
     Interpreter,
     Uasm,
@@ -159,15 +163,26 @@ enum Target {
     #[default]
     Tir,
 }
-impl ToString for Target {
-    fn to_string(&self) -> String {
-        match self {
-            Target::Interpreter => todo!(),
-            Target::Uasm => "uasm",
-            Target::Uir => "uir",
-            Target::Tir => "tir",
-        }
-        .to_owned()
+// impl ToString for Target {
+//     fn to_string(&self) -> String {
+//         match self {
+//             Target::Interpreter => todo!(),
+//             Target::Uasm => "uasm",
+//             Target::Uir => "uir",
+//             Target::Tir => "tir",
+//         }
+//         .to_owned()
+//     }
+// }
+
+#[derive(Serialize, Clone)]
+struct CompileRequest {
+    code: String,
+    emit: Target,
+}
+impl CompileRequest {
+    fn new(code: String, emit: Target) -> Self {
+        Self { code, emit }
     }
 }
 
