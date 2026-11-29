@@ -73,6 +73,7 @@ async fn main() {
         .route("/api/user", delete(delete_user))
         .route("/api/snippet", post(save_snippet))
         .route("/api/snippet/{uuid}", post(save_snippet))
+        .route("/api/snippet", get(list_snippets))
         .route("/api/snippet/{uuid}", get(fetch_snippet))
         .with_state(state);
 
@@ -206,6 +207,7 @@ async fn is_user_admin(state: &AppState, user: &str) -> bool {
         .is_ok_and(|(x,)| x)
 }
 
+/*
 async fn is_cookie_admin(state: &AppState, headers: &HeaderMap) -> bool {
     if let Some(user) = get_cookie_user(state, headers).await {
         is_user_admin(state, &user).await
@@ -213,6 +215,7 @@ async fn is_cookie_admin(state: &AppState, headers: &HeaderMap) -> bool {
         false
     }
 }
+*/
 
 async fn is_authorized_for_user(state: &AppState, headers: &HeaderMap, user: &str) -> bool {
     let Some(this_user) = get_cookie_user(state, headers).await else {
@@ -399,41 +402,129 @@ async fn save_snippet(
 }
 
 #[derive(Serialize)]
-struct FetchSnippetResponse {
+struct SnippetData {
+    uuid: String,
     owner: String,
     is_public: bool,
     created_at: i64,
     accessed_at: i64,
-    content: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    content: Option<String>,
 }
 async fn fetch_snippet(
     State(state): State<AppState>,
     Path(uuid): Path<String>,
     headers: HeaderMap,
-) -> Result<Json<FetchSnippetResponse>, StatusCode> {
+) -> Result<Json<SnippetData>, StatusCode> {
     refresh_session(&state, &headers).await;
     match match get_cookie_user(&state, &headers).await {
-        Some(user) if is_user_admin(&state, &user).await => {
-            sqlx::query_as("SELECT owner, is_public, unixepoch(created_at), unixepoch(accessed_at), content FROM snippets WHERE uuid = ?;")
-        }
-        Some(user) => {
-            sqlx::query_as("SELECT owner, is_public, unixepoch(created_at), unixepoch(accessed_at), content FROM snippets WHERE (is_public = 1 OR owner = ?) AND uuid = ?;")
-                .bind(user)
-        }
-        None => {
-            sqlx::query_as("SELECT owner, is_public, unixepoch(created_at), unixepoch(accessed_at), content FROM snippets WHERE is_public = 1 AND uuid = ?;")
-        }
-    }.bind(uuid).fetch_one(&state.db).await {
-        Ok((owner, is_public, created_at, accessed_at, content)) => Ok(Json(FetchSnippetResponse {
+        Some(user) if is_user_admin(&state, &user).await => sqlx::query_as(
+            "
+                SELECT
+                    owner, is_public,
+                    unixepoch(created_at),
+                    unixepoch(accessed_at),
+                    content
+                FROM snippets
+                WHERE uuid = ?;
+            ",
+        ),
+        Some(user) => sqlx::query_as(
+            "
+                SELECT
+                    owner, is_public,
+                    unixepoch(created_at),
+                    unixepoch(accessed_at),
+                    content
+                FROM snippets
+                WHERE
+                    (is_public = 1 OR owner = ?)
+                    AND uuid = ?;
+            ",
+        )
+        .bind(user),
+        None => sqlx::query_as(
+            "
+                SELECT
+                    owner, is_public,
+                    unixepoch(created_at),
+                    unixepoch(accessed_at),
+                    content
+                FROM snippets
+                WHERE is_public = 1 AND uuid = ?;
+            ",
+        ),
+    }
+    .bind(&uuid)
+    .fetch_one(&state.db)
+    .await
+    {
+        Ok((owner, is_public, created_at, accessed_at, content)) => Ok(Json(SnippetData {
+            uuid,
             owner,
             is_public,
             created_at,
             accessed_at,
-            content,
+            content: Some(content),
         })),
         Err(sqlx::Error::RowNotFound) => Err(StatusCode::UNAUTHORIZED),
         _ => Err(StatusCode::INTERNAL_SERVER_ERROR),
     }
+}
+
+async fn list_snippets(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<SnippetData>>, StatusCode> {
+    refresh_session(&state, &headers).await;
+    let output = match get_cookie_user(&state, &headers).await {
+        Some(user) if is_user_admin(&state, &user).await => sqlx::query_as(
+            "
+                SELECT
+                    uuid, owner, is_public,
+                    unixepoch(created_at),
+                    unixepoch(accessed_at)
+                FROM snippets;
+            ",
+        ),
+        Some(user) => sqlx::query_as(
+            "
+                SELECT
+                    uuid, owner, is_public,
+                    unixepoch(created_at),
+                    unixepoch(accessed_at)
+                FROM snippets
+                WHERE is_public = 1 OR owner = ?;
+            ",
+        )
+        .bind(user),
+        None => sqlx::query_as(
+            "
+                SELECT
+                    uuid, owner, is_public,
+                    unixepoch(created_at),
+                    unixepoch(accessed_at)
+                FROM snippets
+                WHERE is_public = 1;
+            ",
+        ),
+    }
+    .fetch_all(&state.db)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    .into_iter()
+    .map(
+        |(uuid, owner, is_public, created_at, accessed_at)| SnippetData {
+            uuid,
+            owner,
+            is_public,
+            created_at,
+            accessed_at,
+            content: None,
+        },
+    )
+    .collect();
+    Ok(Json(output))
 }
 
 async fn compile_handler(

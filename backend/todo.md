@@ -9,7 +9,7 @@ Endpoints
 - [x] Delete account
 - [x] Save snippet
 - [x] Fetch snippet
-- [ ] List snippets
+- [x] List snippets
 - [ ] Delete snippet
 - [ ] Change admin status
 - [ ] Update interpreter

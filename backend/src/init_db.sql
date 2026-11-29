@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     accessed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE VIEW active_sessions AS
+CREATE VIEW IF NOT EXISTS active_sessions AS
 SELECT * FROM sessions
 WHERE accessed_at >= datetime('now', '-10 minutes');
 
