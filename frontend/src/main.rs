@@ -390,20 +390,6 @@ fn do_login(agent: &Agent, username: &str, password: &str) -> Result<(), String>
         "password": password,
     });
 
-    // let response = agent.post(format!("{API_BASE_URL}/login")).send_json(body);
-
-    // match response {
-    //     Ok(response) => {
-    //         let text = response.into_body().read_to_string().unwrap_or_default();
-    //         let key = serde_json::from_str::<serde_json::Value>(&text)
-    //             .ok()
-    //             .and_then(|v| v.get("cookie")?.as_str().map(str::to_owned));
-    //         Ok(key)
-    //     }
-    //     Err(ureq::Error::StatusCode(401)) => Err("Invalid credentials".into()),
-    //     Err(e) => Err(format!("Error: {e}")),
-    // }
-
     agent
         .post(format!("{API_BASE_URL}/login"))
         .send_json(body)
