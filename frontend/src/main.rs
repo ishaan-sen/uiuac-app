@@ -178,7 +178,68 @@ impl eframe::App for App {
                     }
                 }
             }
-            AppState::Profile { snippets: _ } => todo!(),
+            AppState::BrowseSnippets { filter, snippets } => {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    if ui.button("Back").clicked() {
+                        next_state = Some(AppState::Explorer);
+                    }
+                    if let Some(profile) = &self.profile {
+                        ui.horizontal(|ui| {
+                            ui.selectable_value(filter, SnippetFilterMode::Mine, "My snippets");
+                            ui.selectable_value(
+                                filter,
+                                SnippetFilterMode::Public,
+                                "Public snippets",
+                            );
+                            if profile.is_admin {
+                                ui.selectable_value(filter, SnippetFilterMode::All, "All snippets");
+                            }
+                        });
+                    } else {
+                        *filter = SnippetFilterMode::Public;
+                    }
+                    let skip_snippet = |snippet: &Snippet| {
+                        if *filter == SnippetFilterMode::All {
+                            false
+                        } else if let Some(profile) = &self.profile
+                            && *filter == SnippetFilterMode::Mine
+                        {
+                            snippet.owner != profile.username
+                        } else {
+                            !snippet.is_public
+                        }
+                    };
+                    egui::Grid::new("browse_snippets").show(ui, |ui| {
+                        ui.label("Title");
+                        ui.label("Author");
+                        ui.label("Created");
+                        ui.label("Modified");
+                        // ui.label("ID");
+                        ui.end_row();
+
+                        for snippet in snippets {
+                            if skip_snippet(snippet) {
+                                continue;
+                            }
+                            ui.label(&snippet.title);
+                            ui.label(&snippet.owner);
+                            ui.label(format_datetime(snippet.created_at));
+                            ui.label(format_datetime(snippet.accessed_at));
+                            // ui.label(&snippet.uuid);
+
+                            let _ = ui.button("Open");
+
+                            if let Some(profile) = &self.profile
+                                && (snippet.owner == profile.username || profile.is_admin)
+                            {
+                                let _ = ui.button("Delete");
+                            }
+
+                            ui.end_row();
+                        }
+                    })
+                });
+            }
             AppState::ManageUsers { users } => {
                 let mut remove_i = None::<usize>;
                 egui::CentralPanel::default().show(ui, |ui| {
@@ -422,6 +483,16 @@ impl App {
                             }
                         }
                     }
+                    if ui.button("Browse snippets").clicked()
+                        && let Ok(response) =
+                            self.agent.get(format!("{API_BASE_URL}/snippet")).call()
+                        && let Ok(snippets) = response.into_body().read_json()
+                    {
+                        next_state = Some(AppState::BrowseSnippets {
+                            filter: SnippetFilterMode::default(),
+                            snippets,
+                        });
+                    }
                     if clear_profile {
                         self.profile = None;
                     }
@@ -434,7 +505,7 @@ impl App {
                         .add_enabled(!self.code.is_empty(), egui::Button::new("Save new"))
                         .clicked()
                     {
-                        let snippet_data = SnippetData {
+                        let snippet_data = SnippetSendData {
                             is_public: self.snippet_is_public,
                             title: &self.snippet_title,
                             content: &self.code,
@@ -461,7 +532,7 @@ impl App {
                         .clicked()
                         && let Some(uuid) = &self.snippet_uuid
                     {
-                        let snippet_data = SnippetData {
+                        let snippet_data = SnippetSendData {
                             is_public: self.snippet_is_public,
                             title: &self.snippet_title,
                             content: &self.code,
@@ -535,7 +606,8 @@ impl App {
 enum AppState {
     #[default]
     Explorer,
-    Profile {
+    BrowseSnippets {
+        filter: SnippetFilterMode,
         snippets: Vec<Snippet>,
     },
     Login {
@@ -557,12 +629,23 @@ enum AppState {
     },
 }
 
-#[derive(Default)]
+#[derive(Default, PartialEq, Eq)]
+enum SnippetFilterMode {
+    #[default]
+    Mine,
+    Public,
+    All,
+}
+
+#[derive(Deserialize)]
 struct Snippet {
-    name: String,
-    contents: String,
-    created_at: String,
-    accessed_at: String,
+    uuid: String,
+    owner: String,
+    is_public: bool,
+    created_at: i64,
+    accessed_at: i64,
+    title: String,
+    content: Option<String>,
 }
 
 #[derive(Default, PartialEq, Serialize, Clone)]
@@ -718,6 +801,7 @@ fn format_datetime(secs: i64) -> String {
     if let Some(utc) = chrono::DateTime::from_timestamp(secs, 0) {
         let local_time = utc.with_timezone(&chrono::Local);
         local_time.to_rfc2822()
+        // local_time.to_rfc3339()
     } else {
         "[Unknown]".to_owned()
     }
@@ -741,7 +825,7 @@ fn list_sessions(agent: &Agent) -> Option<Vec<SessionMetadata>> {
 }
 
 #[derive(Serialize)]
-struct SnippetData<'a> {
+struct SnippetSendData<'a> {
     is_public: bool,
     title: &'a str,
     content: &'a str,
