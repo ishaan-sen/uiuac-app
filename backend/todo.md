@@ -5,11 +5,11 @@ Endpoints
 - [x] Log in
 - [x] Log out
 - [x] Log out all
+- [ ] Update password
+- [x] Delete account
 - [ ] Save snippet
 - [ ] Fetch snippet
 - [ ] Delete snippet
-- [ ] Update password
-- [ ] Delete account
 - [ ] Change admin status
 - [ ] Update interpreter
 - [ ] List all users

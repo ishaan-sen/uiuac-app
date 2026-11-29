@@ -7,7 +7,7 @@ CREATE TABLE IF NOT EXISTS users (
 
 CREATE TABLE IF NOT EXISTS snippets (
     uuid TEXT PRIMARY KEY CHECK (length(uuid) = 36),
-    owner TEXT REFERENCES users(username),
+    owner TEXT REFERENCES users(username) ON DELETE CASCADE,
     is_public INTEGER NOT NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     accessed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS snippets (
 
 CREATE TABLE IF NOT EXISTS sessions (
     cookie TEXT PRIMARY KEY CHECK(length(cookie) = 32),
-    user TEXT REFERENCES users(username),
+    user TEXT REFERENCES users(username) ON DELETE CASCADE,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     accessed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );

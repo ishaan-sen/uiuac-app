@@ -3,10 +3,11 @@ use axum::{
     Json, Router,
     extract::State,
     http::{HeaderMap, StatusCode},
-    routing::post,
+    routing::{delete, post},
 };
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
+use std::borrow::Cow;
 use std::process::Stdio;
 use tokio::{io::AsyncWriteExt, process::Command};
 
@@ -69,6 +70,7 @@ async fn main() {
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
         .route("/api/logout_all", post(logout_all))
+        .route("/api/delete_user", delete(delete_user))
         .with_state(state);
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:3000")
@@ -235,7 +237,7 @@ async fn authenticate(State(state): State<AppState>, headers: HeaderMap) -> Stat
     }
 }
 
-async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Result<(), StatusCode> {
+async fn logout(State(state): State<AppState>, headers: HeaderMap) -> StatusCode {
     if let Some(cookie) = headers
         .get("Cookie")
         .and_then(|cookie_header| cookie_header.to_str().ok())
@@ -254,14 +256,13 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Result<(),
             .await
             .is_ok()
     {
-        Ok(())
+        StatusCode::NO_CONTENT
     } else {
-        Err(StatusCode::UNAUTHORIZED)
+        StatusCode::UNAUTHORIZED
     }
 }
 
-async fn logout_all(State(state): State<AppState>, headers: HeaderMap) -> Result<(), StatusCode> {
-    use std::borrow::Cow;
+async fn logout_all(State(state): State<AppState>, headers: HeaderMap) -> StatusCode {
     if let Some(target_user) = match headers.get("Target-User") {
         None => get_cookie_user(&state, &headers).await.map(Cow::from),
         Some(target_user_header) if let Ok(target_user) = target_user_header.to_str() => {
@@ -271,14 +272,39 @@ async fn logout_all(State(state): State<AppState>, headers: HeaderMap) -> Result
         }
         _ => None,
     } {
-        sqlx::query("DELETE FROM sessions WHERE user = ?;")
+        match sqlx::query("DELETE FROM sessions WHERE user = ?;")
             .bind(target_user)
             .execute(&state.db)
             .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        Ok(())
+        {
+            Ok(_) => StatusCode::NO_CONTENT,
+            Err(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        }
     } else {
-        Err(StatusCode::UNAUTHORIZED)
+        StatusCode::UNAUTHORIZED
+    }
+}
+
+async fn delete_user(State(state): State<AppState>, headers: HeaderMap) -> StatusCode {
+    if let Some(target_user) = match headers.get("Target-User") {
+        None => get_cookie_user(&state, &headers).await.map(Cow::from),
+        Some(target_user_header) if let Ok(target_user) = target_user_header.to_str() => {
+            is_authorized_for_user(&state, &headers, target_user)
+                .await
+                .then(|| Cow::from(target_user))
+        }
+        _ => None,
+    } {
+        match sqlx::query("DELETE FROM users WHERE username = ?;")
+            .bind(target_user)
+            .execute(&state.db)
+            .await
+        {
+            Ok(_) => StatusCode::NO_CONTENT,
+            Err(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        }
+    } else {
+        StatusCode::UNAUTHORIZED
     }
 }
 
