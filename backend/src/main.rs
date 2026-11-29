@@ -2,9 +2,10 @@ use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 use axum::{
     Json, Router,
     extract::{Path, State},
-    http::{HeaderMap, StatusCode},
+    http::StatusCode,
     routing::{delete, get, post, put},
 };
+use axum_extra::extract::{CookieJar, cookie::Cookie};
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, SqlitePool};
 use std::borrow::Cow;
@@ -146,14 +147,11 @@ struct LoginPayload {
     password: String,
 }
 
-#[derive(Serialize)]
-struct LoginResponse {
-    cookie: String,
-}
 async fn login(
     State(state): State<AppState>,
+    cookies: CookieJar,
     Json(payload): Json<LoginPayload>,
-) -> Result<Json<LoginResponse>, StatusCode> {
+) -> Result<(StatusCode, CookieJar), StatusCode> {
     let argon = Argon2::default();
     if let Some(expected_hash) =
         sqlx::query_scalar::<_, String>("SELECT password_hash FROM users WHERE username = ?;")
@@ -178,20 +176,19 @@ async fn login(
             .execute(&state.db)
             .await
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        Ok(Json(LoginResponse { cookie }))
+
+        let updated_cookies = cookies.add(Cookie::new("session", cookie));
+
+        Ok((StatusCode::NO_CONTENT, updated_cookies))
     } else {
         Err(StatusCode::UNAUTHORIZED)
     }
 }
 
-async fn get_cookie_user(state: &AppState, headers: &HeaderMap) -> Option<String> {
-    if let Some(cookie) = headers
-        .get("Cookie")
-        .and_then(|cookie_header| cookie_header.to_str().ok())
-    {
-        get_cookie_user_impl(state, cookie).await
-    } else {
-        None
+async fn get_cookie_user(state: &AppState, cookies: &CookieJar) -> Option<String> {
+    match cookies.get("session") {
+        Some(cookie) => get_cookie_user_impl(state, cookie.value()).await,
+        None => None,
     }
 }
 
@@ -211,33 +208,30 @@ async fn is_user_admin(state: &AppState, user: &str) -> bool {
         .unwrap_or(false)
 }
 
-async fn is_cookie_admin(state: &AppState, headers: &HeaderMap) -> bool {
-    if let Some(user) = get_cookie_user(state, headers).await {
+async fn is_cookie_admin(state: &AppState, cookies: &CookieJar) -> bool {
+    if let Some(user) = get_cookie_user(state, cookies).await {
         is_user_admin(state, &user).await
     } else {
         false
     }
 }
 
-async fn is_authorized_for_user(state: &AppState, headers: &HeaderMap, user: &str) -> bool {
-    let Some(this_user) = get_cookie_user(state, headers).await else {
+async fn is_authorized_for_user(state: &AppState, cookies: &CookieJar, user: &str) -> bool {
+    let Some(this_user) = get_cookie_user(state, cookies).await else {
         return false;
     };
     this_user == user || is_user_admin(state, &this_user).await
 }
 
-async fn is_authorized_for_cookie(state: &AppState, headers: &HeaderMap, cookie: &str) -> bool {
+async fn is_authorized_for_cookie(state: &AppState, cookies: &CookieJar, cookie: &str) -> bool {
     let Some(that_user) = get_cookie_user_impl(state, cookie).await else {
         return false;
     };
-    is_authorized_for_user(state, headers, &that_user).await
+    is_authorized_for_user(state, cookies, &that_user).await
 }
 
-async fn refresh_session(state: &AppState, headers: &HeaderMap) {
-    if let Some(cookie) = headers
-        .get("Cookie")
-        .and_then(|cookie_header| cookie_header.to_str().ok())
-    {
+async fn refresh_session(state: &AppState, cookies: &CookieJar) {
+    if let Some(cookie) = cookies.get("session") {
         let _ = sqlx::query(
             "
                 UPDATE sessions SET accessed_at = CURRENT_TIMESTAMP
@@ -245,15 +239,15 @@ async fn refresh_session(state: &AppState, headers: &HeaderMap) {
                     AND cookie = ?;
             ",
         )
-        .bind(cookie)
+        .bind(cookie.value())
         .execute(&state.db)
         .await;
     }
 }
 
-async fn authenticate(State(state): State<AppState>, headers: HeaderMap) -> StatusCode {
-    refresh_session(&state, &headers).await;
-    match get_cookie_user(&state, &headers).await {
+async fn authenticate(State(state): State<AppState>, cookies: CookieJar) -> StatusCode {
+    refresh_session(&state, &cookies).await;
+    match get_cookie_user(&state, &cookies).await {
         Some(_) => StatusCode::NO_CONTENT,
         None => StatusCode::UNAUTHORIZED,
     }
@@ -262,14 +256,12 @@ async fn authenticate(State(state): State<AppState>, headers: HeaderMap) -> Stat
 async fn logout(
     State(state): State<AppState>,
     target_session_id: Option<Path<String>>,
-    headers: HeaderMap,
+    cookies: CookieJar,
 ) -> StatusCode {
-    refresh_session(&state, &headers).await;
-    if let Some(cookie) = headers
-        .get("Cookie")
-        .and_then(|cookie_header| cookie_header.to_str().ok())
+    refresh_session(&state, &cookies).await;
+    if let Some(cookie) = cookies.get("session")
         && let Some(target_cookie) = match target_session_id {
-            None => Some(Cow::from(cookie)),
+            None => Some(Cow::from(cookie.value())),
             Some(Path(target_session_id)) => {
                 sqlx::query_scalar::<_, String>("SELECT cookie FROM active_sessions WHERE id = ?;")
                     .bind(target_session_id)
@@ -279,7 +271,7 @@ async fn logout(
                     .map(Cow::from)
             }
         }
-        && is_authorized_for_cookie(&state, &headers, &target_cookie).await
+        && is_authorized_for_cookie(&state, &cookies, &target_cookie).await
         && sqlx::query("DELETE FROM sessions WHERE cookie = ?;")
             .bind(&target_cookie)
             .execute(&state.db)
@@ -295,12 +287,12 @@ async fn logout(
 async fn logout_all(
     State(state): State<AppState>,
     target_user: Option<Path<String>>,
-    headers: HeaderMap,
+    cookies: CookieJar,
 ) -> StatusCode {
-    refresh_session(&state, &headers).await;
+    refresh_session(&state, &cookies).await;
     if let Some(target_user) = match target_user {
-        None => get_cookie_user(&state, &headers).await,
-        Some(Path(target_user)) => is_authorized_for_user(&state, &headers, &target_user)
+        None => get_cookie_user(&state, &cookies).await,
+        Some(Path(target_user)) => is_authorized_for_user(&state, &cookies, &target_user)
             .await
             .then_some(target_user),
     } {
@@ -320,12 +312,12 @@ async fn logout_all(
 async fn delete_user(
     State(state): State<AppState>,
     target_user: Option<Path<String>>,
-    headers: HeaderMap,
+    cookies: CookieJar,
 ) -> StatusCode {
-    refresh_session(&state, &headers).await;
+    refresh_session(&state, &cookies).await;
     if let Some(target_user) = match target_user {
-        None => get_cookie_user(&state, &headers).await,
-        Some(Path(target_user)) => is_authorized_for_user(&state, &headers, &target_user)
+        None => get_cookie_user(&state, &cookies).await,
+        Some(Path(target_user)) => is_authorized_for_user(&state, &cookies, &target_user)
             .await
             .then_some(target_user),
     } {
@@ -345,11 +337,11 @@ async fn delete_user(
 async fn update_admin_status(
     State(state): State<AppState>,
     Path(target_user): Path<String>,
-    headers: HeaderMap,
+    cookies: CookieJar,
     Json(body): Json<bool>,
 ) -> StatusCode {
-    refresh_session(&state, &headers).await;
-    if !is_cookie_admin(&state, &headers).await {
+    refresh_session(&state, &cookies).await;
+    if !is_cookie_admin(&state, &cookies).await {
         return StatusCode::UNAUTHORIZED;
     }
     match sqlx::query("UPDATE users SET is_admin = ? WHERE username = ?;")
@@ -377,10 +369,10 @@ struct UserMetadata {
 }
 async fn list_users(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    cookies: CookieJar,
 ) -> Result<Json<Vec<UserMetadata>>, StatusCode> {
-    refresh_session(&state, &headers).await;
-    if !is_cookie_admin(&state, &headers).await {
+    refresh_session(&state, &cookies).await;
+    if !is_cookie_admin(&state, &cookies).await {
         return Err(StatusCode::UNAUTHORIZED);
     }
     let users = sqlx::query_as(
@@ -404,12 +396,12 @@ struct SaveSnippetResponse {
 async fn save_snippet(
     State(state): State<AppState>,
     uuid: Option<Path<String>>,
-    headers: HeaderMap,
+    cookies: CookieJar,
     snippet: Json<SaveSnippetPayload>,
 ) -> Result<(StatusCode, Json<SaveSnippetResponse>), StatusCode> {
-    refresh_session(&state, &headers).await;
+    refresh_session(&state, &cookies).await;
     let uuid = uuid.map(|Path(uuid)| uuid);
-    let Some(user) = get_cookie_user(&state, &headers).await else {
+    let Some(user) = get_cookie_user(&state, &cookies).await else {
         return Err(StatusCode::UNAUTHORIZED);
     };
     let (uuid, is_new) = match uuid {
@@ -486,10 +478,10 @@ struct SnippetData {
 async fn fetch_snippet(
     State(state): State<AppState>,
     Path(uuid): Path<String>,
-    headers: HeaderMap,
+    cookies: CookieJar,
 ) -> Result<Json<SnippetData>, StatusCode> {
-    refresh_session(&state, &headers).await;
-    match match get_cookie_user(&state, &headers).await {
+    refresh_session(&state, &cookies).await;
+    match match get_cookie_user(&state, &cookies).await {
         Some(user) if is_user_admin(&state, &user).await => sqlx::query_as(
             "
                 SELECT
@@ -539,10 +531,10 @@ async fn fetch_snippet(
 
 async fn list_snippets(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    cookies: CookieJar,
 ) -> Result<Json<Vec<SnippetData>>, StatusCode> {
-    refresh_session(&state, &headers).await;
-    let output = match get_cookie_user(&state, &headers).await {
+    refresh_session(&state, &cookies).await;
+    let output = match get_cookie_user(&state, &cookies).await {
         Some(user) if is_user_admin(&state, &user).await => sqlx::query_as(
             "
                 SELECT
@@ -583,10 +575,10 @@ async fn list_snippets(
 async fn delete_snippet(
     State(state): State<AppState>,
     Path(uuid): Path<String>,
-    headers: HeaderMap,
+    cookies: CookieJar,
 ) -> Result<StatusCode, StatusCode> {
-    refresh_session(&state, &headers).await;
-    match get_cookie_user(&state, &headers).await {
+    refresh_session(&state, &cookies).await;
+    match get_cookie_user(&state, &cookies).await {
         Some(user) if is_user_admin(&state, &user).await => {
             let result = sqlx::query("DELETE FROM snippets WHERE uuid = ?;")
                 .bind(uuid)

@@ -10,7 +10,6 @@ const API_BASE_URL: &str = "http://localhost:3000/api";
 struct App {
     state: AppState,
     agent: Agent,
-    signon_key: Option<String>,
     profile: Option<String>,
     target: Target,
     code: String,
@@ -21,7 +20,6 @@ impl Default for App {
         Self {
             state: Default::default(),
             agent: ureq::agent(),
-            signon_key: Default::default(),
             profile: Default::default(),
             target: Default::default(),
             code: Default::default(),
@@ -92,7 +90,6 @@ impl eframe::App for App {
                 } else if submit {
                     match do_login(&self.agent, username, password) {
                         Ok(key) => {
-                            self.signon_key = key;
                             self.profile = Some(username.clone());
                             next_state = Some(AppState::Explorer);
                         }
@@ -156,7 +153,6 @@ impl eframe::App for App {
                         .and_then(|_| do_login(&self.agent, username, password))
                     {
                         Ok(key) => {
-                            self.signon_key = key;
                             self.profile = Some(username.clone());
                             next_state = Some(AppState::Explorer);
                         }
@@ -206,22 +202,21 @@ impl App {
                         Some(name) => {
                             let name_button = ui.button(name);
                             egui::Popup::from_toggle_button_response(&name_button).show(|ui| {
-                                if ui.button("Log out").clicked() {
-                                    if let Some(key) = self.signon_key.take() {
-                                        let _ = do_logout(&self.agent, key);
-                                    }
-                                    clear_profile = true;
-                                }
-                                if ui.button("Log out all sessions").clicked() {
-                                    if let Some(key) = self.signon_key.take() {
-                                        let _ = do_logout_all(&self.agent, key);
-                                    }
-                                    clear_profile = true;
-                                }
-                                if ui.button("Delete account").clicked()
-                                    && let Some(key) = self.signon_key.take()
+                                if ui.button("Log out").clicked()
+                                    && let Ok(_) = do_logout(&self.agent)
                                 {
-                                    let _ = do_delete_account(&self.agent, name, key);
+                                    clear_profile = true;
+                                }
+
+                                if ui.button("Log out all sessions").clicked()
+                                    && let Ok(_) = do_logout_all(&self.agent)
+                                {
+                                    clear_profile = true;
+                                }
+
+                                if ui.button("Delete account").clicked()
+                                    && let Ok(_) = do_delete_account(&self.agent, name)
+                                {
                                     clear_profile = true;
                                 }
                             });
@@ -389,25 +384,37 @@ fn main() -> eframe::Result {
     )
 }
 
-fn do_login(agent: &Agent, username: &str, password: &str) -> Result<Option<String>, String> {
+fn do_login(agent: &Agent, username: &str, password: &str) -> Result<(), String> {
     let body = serde_json::json!({
         "username": username,
         "password": password,
     });
 
-    let response = agent.post(format!("{API_BASE_URL}/login")).send_json(body);
+    // let response = agent.post(format!("{API_BASE_URL}/login")).send_json(body);
 
-    match response {
-        Ok(response) => {
-            let text = response.into_body().read_to_string().unwrap_or_default();
-            let key = serde_json::from_str::<serde_json::Value>(&text)
-                .ok()
-                .and_then(|v| v.get("cookie")?.as_str().map(str::to_owned));
-            Ok(key)
-        }
-        Err(ureq::Error::StatusCode(401)) => Err("Invalid credentials".into()),
-        Err(e) => Err(format!("Error: {e}")),
-    }
+    // match response {
+    //     Ok(response) => {
+    //         let text = response.into_body().read_to_string().unwrap_or_default();
+    //         let key = serde_json::from_str::<serde_json::Value>(&text)
+    //             .ok()
+    //             .and_then(|v| v.get("cookie")?.as_str().map(str::to_owned));
+    //         Ok(key)
+    //     }
+    //     Err(ureq::Error::StatusCode(401)) => Err("Invalid credentials".into()),
+    //     Err(e) => Err(format!("Error: {e}")),
+    // }
+
+    agent
+        .post(format!("{API_BASE_URL}/login"))
+        .send_json(body)
+        .map(|_| ())
+        .map_err(|e| {
+            if matches!(e, StatusCode(401)) {
+                "Invalid credentials".into()
+            } else {
+                e.to_string()
+            }
+        })
 }
 
 fn do_register(agent: &Agent, username: &str, password: &str) -> Result<(), String> {
@@ -429,22 +436,17 @@ fn do_register(agent: &Agent, username: &str, password: &str) -> Result<(), Stri
         })
 }
 
-fn do_logout(agent: &Agent, cookie: String) -> Result<u16, String> {
-    match agent
-        .post(format!("{API_BASE_URL}/logout"))
-        .header("cookie", cookie)
-        .send_empty()
-    {
+fn do_logout(agent: &Agent) -> Result<u16, String> {
+    match agent.post(format!("{API_BASE_URL}/logout")).send_empty() {
         Ok(resp) => Ok(resp.status().as_u16()),
         Err(StatusCode(401)) => Err("unauthorized".to_string()),
         Err(e) => Err(e.to_string()),
     }
 }
 
-fn do_logout_all(agent: &Agent, cookie: String) -> Result<u16, String> {
+fn do_logout_all(agent: &Agent) -> Result<u16, String> {
     match agent
         .post(format!("{API_BASE_URL}/logout_all"))
-        .header("cookie", cookie)
         .send_empty()
     {
         Ok(resp) => Ok(resp.status().as_u16()),
@@ -453,10 +455,9 @@ fn do_logout_all(agent: &Agent, cookie: String) -> Result<u16, String> {
     }
 }
 
-fn do_delete_account(agent: &Agent, username: &str, cookie: String) -> Result<u16, String> {
+fn do_delete_account(agent: &Agent, username: &str) -> Result<u16, String> {
     match agent
         .delete(format!("{API_BASE_URL}/user/{username}"))
-        .header("cookie", cookie)
         .call()
     {
         Ok(resp) => Ok(resp.status().as_u16()),
