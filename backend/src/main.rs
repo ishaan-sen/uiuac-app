@@ -445,8 +445,17 @@ async fn save_snippet(
         ),
         None => (uuid::Uuid::new_v4().to_string(), true),
     };
+
     sqlx::query(
-        "INSERT OR REPLACE INTO snippets (uuid, owner, is_public, content) VALUES (?, ?, ?, ?);",
+        "
+            INSERT INTO snippets (uuid, owner, is_public, content)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(uuid) DO UPDATE SET
+                owner = excluded.owner,
+                is_public = excluded.is_public,
+                content = excluded.content,
+                accessed_at = CURRENT_TIMESTAMP;
+        ",
     )
     .bind(&uuid)
     .bind(user)
