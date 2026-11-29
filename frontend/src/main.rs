@@ -1,16 +1,20 @@
-#![allow(unused_variables)]
 #![allow(dead_code)]
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use ureq::Agent;
 use ureq::Error::StatusCode;
 
 const API_BASE_URL: &str = "http://localhost:3000/api";
 
+struct Profile {
+    username: String,
+    is_admin: bool,
+}
+
 struct App {
     state: AppState,
     agent: Agent,
-    profile: Option<String>,
+    profile: Option<Profile>,
     target: Target,
     code: String,
     compiled: Result<String, OutputErr>,
@@ -44,7 +48,7 @@ impl App {
     }
 }
 impl eframe::App for App {
-    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let mut next_state: Option<AppState> = None;
 
         match &mut self.state {
@@ -89,8 +93,11 @@ impl eframe::App for App {
                     next_state = Some(AppState::Explorer);
                 } else if submit {
                     match do_login(&self.agent, username, password) {
-                        Ok(key) => {
-                            self.profile = Some(username.clone());
+                        Ok(_) => {
+                            self.profile = Some(Profile {
+                                username: username.clone(),
+                                is_admin: user_is_admin(&self.agent, username).unwrap_or(false),
+                            });
                             next_state = Some(AppState::Explorer);
                         }
                         Err(e) => *error = Some(e),
@@ -152,15 +159,98 @@ impl eframe::App for App {
                     match do_register(&self.agent, username, password)
                         .and_then(|_| do_login(&self.agent, username, password))
                     {
-                        Ok(key) => {
-                            self.profile = Some(username.clone());
+                        Ok(_) => {
+                            self.profile = Some(Profile {
+                                username: username.clone(),
+                                is_admin: user_is_admin(&self.agent, username).unwrap_or(false),
+                            });
                             next_state = Some(AppState::Explorer);
                         }
                         Err(e) => *error = Some(e),
                     }
                 }
             }
-            AppState::Profile { snippets } => todo!(),
+            AppState::Profile { snippets: _ } => todo!(),
+            AppState::ManageUsers { users } => {
+                let mut remove_i = None::<usize>;
+                egui::CentralPanel::default().show(ui, |ui| {
+                    if ui.button("Back").clicked() {
+                        next_state = Some(AppState::Explorer);
+                    }
+                    egui::Grid::new("manage_user_pane")
+                        .num_columns(3)
+                        .show(ui, |ui| {
+                            ui.label("Username");
+                            ui.label("Account type");
+                            ui.label("Account created");
+                            ui.end_row();
+
+                            for (i, user) in users.iter_mut().enumerate() {
+                                let mut interacted = false;
+
+                                ui.label(&user.username);
+                                ui.label(if user.is_admin { "Admin" } else { "User" });
+                                ui.label(format_datetime(user.created_at));
+
+                                let manage_button = ui.button("Manage");
+                                egui::Popup::from_toggle_button_response(&manage_button).show(
+                                    |ui| {
+                                        if ui
+                                            .button(if user.is_admin {
+                                                "Revoke admin"
+                                            } else {
+                                                "Make admin"
+                                            })
+                                            .clicked()
+                                            && self
+                                                .agent
+                                                .put(format!(
+                                                    "{API_BASE_URL}/user/{}/is_admin",
+                                                    user.username
+                                                ))
+                                                .send_json(!user.is_admin)
+                                                .is_ok()
+                                        {
+                                            user.is_admin ^= true;
+                                            interacted = true;
+                                        }
+                                        if ui.button("Log out all sessions").clicked() {
+                                            let _ =
+                                                do_logout_all(&self.agent, Some(&user.username));
+                                            interacted = true;
+                                        }
+                                        if ui.button("Delete account").clicked()
+                                            && let Ok(_) =
+                                                do_delete_account(&self.agent, &user.username)
+                                        {
+                                            remove_i = Some(i);
+                                            interacted = true;
+                                        }
+                                    },
+                                );
+                                ui.end_row();
+
+                                if interacted {
+                                    if let Some(profile) = &mut self.profile
+                                        && !user_is_admin(&self.agent, &profile.username)
+                                            .unwrap_or(false)
+                                    {
+                                        profile.is_admin = false;
+                                        next_state = Some(AppState::Explorer);
+                                    }
+
+                                    if !authenticated(&self.agent) {
+                                        next_state = Some(AppState::Explorer);
+                                        self.profile = None;
+                                    }
+                                }
+                            }
+                        });
+                    if let Some(i) = remove_i {
+                        users.remove(i);
+                    }
+                });
+            }
         }
 
         if let Some(s) = next_state {
@@ -210,28 +300,49 @@ impl App {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let mut clear_profile = false;
                     match &self.profile {
-                        Some(name) => {
-                            let name_button = ui.button(name);
+                        Some(profile) => {
+                            let name_button = ui.button(&profile.username);
                             egui::Popup::from_toggle_button_response(&name_button).show(|ui| {
                                 if ui.button("Log out").clicked()
-                                    && let Ok(_) | Err(StatusCode(401)) = do_logout(&self.agent)
+                                    && let Ok(_) | Err(StatusCode(401)) =
+                                        do_logout(&self.agent, None)
                                 {
                                     clear_profile = true;
                                 }
 
                                 if ui.button("Log out all sessions").clicked()
-                                    && let Ok(_) | Err(StatusCode(401)) = do_logout_all(&self.agent)
+                                    && let Ok(_) | Err(StatusCode(401)) =
+                                        do_logout_all(&self.agent, None)
                                 {
                                     clear_profile = true;
                                 }
 
                                 if ui.button("Delete account").clicked()
                                     && let Ok(_) | Err(StatusCode(401)) =
-                                        do_delete_account(&self.agent, name)
+                                        do_delete_account(&self.agent, &profile.username)
                                 {
                                     clear_profile = true;
                                 }
                             });
+
+                            if profile.is_admin {
+                                let admin_button = ui.button("Admin panel");
+                                egui::Popup::from_toggle_button_response(&admin_button).show(
+                                    |ui| {
+                                        if ui.button("Users").clicked()
+                                            && let Ok(resp) = self
+                                                .agent
+                                                .get(format!("{API_BASE_URL}/user"))
+                                                .call()
+                                            && let Ok(users) = resp.into_body().read_json()
+                                        {
+                                            next_state = Some(AppState::ManageUsers { users })
+                                        }
+
+                                        if ui.button("Sessions").clicked() {}
+                                    },
+                                );
+                            }
                         }
                         None => {
                             if ui.button("Register").clicked() {
@@ -326,6 +437,9 @@ enum AppState {
         password: String,
         password_confirm: String,
         error: Option<String>,
+    },
+    ManageUsers {
+        users: Vec<UserMetadata>,
     },
 }
 
@@ -434,16 +548,24 @@ fn do_register(agent: &Agent, username: &str, password: &str) -> Result<(), Stri
         })
 }
 
-fn do_logout(agent: &Agent) -> Result<u16, ureq::Error> {
+fn do_logout(agent: &Agent, session_id: Option<&str>) -> Result<u16, ureq::Error> {
+    let uri = match session_id {
+        Some(session_id) => format!("{API_BASE_URL}/logout/{session_id}"),
+        None => format!("{API_BASE_URL}/logout_all"),
+    };
     agent
-        .post(format!("{API_BASE_URL}/logout"))
+        .post(uri)
         .send_empty()
         .map(|response| response.status().as_u16())
 }
 
-fn do_logout_all(agent: &Agent) -> Result<u16, ureq::Error> {
+fn do_logout_all(agent: &Agent, username: Option<&str>) -> Result<u16, ureq::Error> {
+    let uri = match username {
+        Some(username) => format!("{API_BASE_URL}/logout_all/{username}"),
+        None => format!("{API_BASE_URL}/logout_all"),
+    };
     agent
-        .post(format!("{API_BASE_URL}/logout_all"))
+        .post(uri)
         .send_empty()
         .map(|response| response.status().as_u16())
 }
@@ -453,4 +575,36 @@ fn do_delete_account(agent: &Agent, username: &str) -> Result<u16, ureq::Error> 
         .delete(format!("{API_BASE_URL}/user/{username}"))
         .call()
         .map(|response| response.status().as_u16())
+}
+
+#[derive(Deserialize)]
+struct UserMetadata {
+    username: String,
+    is_admin: bool,
+    created_at: i64,
+}
+fn user_is_admin(agent: &Agent, username: &str) -> Option<bool> {
+    if let Ok(response) = agent.get(format!("{API_BASE_URL}/user/{username}")).call()
+        && let Ok(user) = response.into_body().read_json::<UserMetadata>()
+    {
+        Some(user.is_admin)
+    } else {
+        None
+    }
+}
+
+fn authenticated(agent: &Agent) -> bool {
+    agent
+        .head(format!("{API_BASE_URL}/authenticate"))
+        .call()
+        .is_ok()
+}
+
+fn format_datetime(secs: i64) -> String {
+    if let Some(utc) = chrono::DateTime::from_timestamp(secs, 0) {
+        let local_time = utc.with_timezone(&chrono::Local);
+        local_time.to_rfc2822()
+    } else {
+        "[Unknown]".to_owned()
+    }
 }
