@@ -79,23 +79,26 @@ impl eframe::App for App {
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             match &self.profile {
-                                Some(name) => ui.button(name),
+                                Some(name) => {
+                                    ui.button(name);
+                                }
                                 None => {
-                                    let resp = ui.button("Sign in");
-                                    if resp.clicked() {
+                                    if ui.button("Register").clicked() {
                                         next_state = Some(AppState::Register {
                                             username: String::new(),
                                             password: String::new(),
                                             password_confirm: String::new(),
                                             error: None,
                                         });
-                                        // next_state = Some(AppState::Login {
-                                        //     username: String::new(),
-                                        //     password: String::new(),
-                                        //     error: None,
-                                        // });
                                     }
-                                    resp
+
+                                    if ui.button("Sign in").clicked() {
+                                        next_state = Some(AppState::Login {
+                                            username: String::new(),
+                                            password: String::new(),
+                                            error: None,
+                                        });
+                                    }
                                 }
                             }
                         });
