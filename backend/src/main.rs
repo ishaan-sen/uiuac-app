@@ -3,7 +3,7 @@ use axum::{
     Json, Router,
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
-    routing::{delete, get, post},
+    routing::{delete, get, post, put},
 };
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
@@ -74,7 +74,7 @@ async fn main() {
         .route("/api/logout_all/{target_user}", post(logout_all))
         .route("/api/user", delete(delete_user))
         .route("/api/snippet", post(save_snippet))
-        .route("/api/snippet/{uuid}", post(save_snippet))
+        .route("/api/snippet/{uuid}", put(save_snippet))
         .route("/api/snippet", get(list_snippets))
         .route("/api/snippet/{uuid}", get(fetch_snippet))
         .route("/api/snippet/{uuid}", delete(delete_snippet))
