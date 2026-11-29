@@ -220,8 +220,8 @@ impl eframe::App for App {
                                             interacted = true;
                                         }
                                         if ui.button("Delete account").clicked()
-                                            && let Ok(_) =
-                                                do_delete_account(&self.agent, &user.username)
+                                            && do_delete_account(&self.agent, &user.username)
+                                                .is_ok()
                                         {
                                             remove_i = Some(i);
                                             interacted = true;
@@ -246,10 +246,56 @@ impl eframe::App for App {
                                 }
                             }
                         });
-                    if let Some(i) = remove_i {
-                        users.remove(i);
-                    }
                 });
+                if let Some(i) = remove_i {
+                    users.remove(i);
+                }
+            }
+            AppState::ManageSessions { sessions } => {
+                let mut remove_i = None::<usize>;
+                egui::CentralPanel::default().show(ui, |ui| {
+                    if ui.button("Back").clicked() {
+                        next_state = Some(AppState::Explorer);
+                    }
+                    egui::Grid::new("manage_session_pane")
+                        .num_columns(4)
+                        .show(ui, |ui| {
+                            ui.label("Username");
+                            ui.label("Logged in");
+                            ui.label("Last used");
+                            ui.end_row();
+
+                            for (i, session) in sessions.iter_mut().enumerate() {
+                                ui.label(&session.user);
+                                ui.label(format_datetime(session.created_at));
+                                ui.label(format_datetime(session.accessed_at));
+
+                                if ui.button("Log out session").clicked()
+                                    && do_logout(&self.agent, Some(&session.id)).is_ok()
+                                {
+                                    remove_i = Some(i);
+
+                                    if let Some(profile) = &mut self.profile
+                                        && !user_is_admin(&self.agent, &profile.username)
+                                            .unwrap_or(false)
+                                    {
+                                        profile.is_admin = false;
+                                        next_state = Some(AppState::Explorer);
+                                    }
+
+                                    if !authenticated(&self.agent) {
+                                        next_state = Some(AppState::Explorer);
+                                        self.profile = None;
+                                    }
+                                }
+
+                                ui.end_row();
+                            }
+                        });
+                });
+                if let Some(i) = remove_i {
+                    sessions.remove(i);
+                }
             }
         }
 
@@ -339,7 +385,12 @@ impl App {
                                             next_state = Some(AppState::ManageUsers { users })
                                         }
 
-                                        if ui.button("Sessions").clicked() {}
+                                        if ui.button("Sessions").clicked()
+                                            && let Some(sessions) = list_sessions(&self.agent)
+                                        {
+                                            next_state =
+                                                Some(AppState::ManageSessions { sessions });
+                                        }
                                     },
                                 );
                             }
@@ -440,6 +491,9 @@ enum AppState {
     },
     ManageUsers {
         users: Vec<UserMetadata>,
+    },
+    ManageSessions {
+        sessions: Vec<SessionMetadata>,
     },
 }
 
@@ -606,5 +660,22 @@ fn format_datetime(secs: i64) -> String {
         local_time.to_rfc2822()
     } else {
         "[Unknown]".to_owned()
+    }
+}
+
+#[derive(Deserialize)]
+struct SessionMetadata {
+    id: String,
+    user: String,
+    created_at: i64,
+    accessed_at: i64,
+}
+fn list_sessions(agent: &Agent) -> Option<Vec<SessionMetadata>> {
+    if let Ok(response) = agent.get(format!("{API_BASE_URL}/session")).call()
+        && let Ok(session) = response.into_body().read_json()
+    {
+        Some(session)
+    } else {
+        None
     }
 }
