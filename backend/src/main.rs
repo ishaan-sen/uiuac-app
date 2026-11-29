@@ -78,6 +78,7 @@ async fn main() {
         .route("/api/logout_all", post(logout_all))
         .route("/api/logout_all/{target_user}", post(logout_all))
         .route("/api/user", get(list_users))
+        .route("/api/user/{target_user}", get(fetch_user))
         .route("/api/user/{target_user}", delete(delete_user))
         .route("/api/user/{target_user}/is_admin", put(update_admin_status))
         .route("/api/snippet", post(save_snippet))
@@ -382,6 +383,31 @@ async fn list_users(
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(users))
+}
+
+async fn fetch_user(
+    State(state): State<AppState>,
+    Path(target_user): Path<String>,
+    cookies: CookieJar,
+) -> Result<Json<UserMetadata>, StatusCode> {
+    refresh_session(&state, &cookies).await;
+
+    if !is_authorized_for_user(&state, &cookies, &target_user).await {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+
+    let user = sqlx::query_as(
+        "
+            SELECT username, is_admin, unixepoch(created_at) as created_at
+            FROM users
+            WHERE username = ?;
+        ",
+    )
+    .bind(target_user)
+    .fetch_one(&state.db)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(user))
 }
 
 #[derive(Deserialize)]
