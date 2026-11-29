@@ -83,11 +83,17 @@ impl eframe::App for App {
                                 None => {
                                     let resp = ui.button("Sign in");
                                     if resp.clicked() {
-                                        next_state = Some(AppState::Login {
+                                        next_state = Some(AppState::Register {
                                             username: String::new(),
                                             password: String::new(),
+                                            password_confirm: String::new(),
                                             error: None,
                                         });
+                                        // next_state = Some(AppState::Login {
+                                        //     username: String::new(),
+                                        //     password: String::new(),
+                                        //     error: None,
+                                        // });
                                     }
                                     resp
                                 }
@@ -197,6 +203,70 @@ impl eframe::App for App {
                     }
                 }
             }
+            AppState::Register {
+                username,
+                password,
+                password_confirm,
+                error,
+            } => {
+                let mut submit = false;
+                let mut cancel = false;
+
+                egui::CentralPanel::default().show(ui, |ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.heading("Create new account");
+
+                        let user_resp =
+                            ui.add(egui::TextEdit::singleline(username).hint_text("Username"));
+                        let pass_resp = ui.add(
+                            egui::TextEdit::singleline(password)
+                                .password(true)
+                                .hint_text("Password"),
+                        );
+                        let pass_conf_resp = ui.add(
+                            egui::TextEdit::singleline(password_confirm)
+                                .password(true)
+                                .hint_text("Confirm password"),
+                        );
+
+                        let enter = (user_resp.lost_focus()
+                            || pass_resp.lost_focus()
+                            || pass_conf_resp.lost_focus())
+                            && ui.input(|i| i.key_pressed(egui::Key::Enter));
+
+                        // ui.horizontal(|ui| {
+                        if (ui.button("Sign in").clicked() || enter)
+                            && (password == password_confirm)
+                        {
+                            submit = true;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            cancel = true;
+                        }
+                        // });
+
+                        if let Some(err) = error.as_ref() {
+                            ui.colored_label(egui::Color32::RED, err);
+                        }
+                        if password != password_confirm {
+                            ui.colored_label(egui::Color32::RED, "Passwords do not match");
+                        }
+                    });
+                });
+
+                if cancel {
+                    next_state = Some(AppState::Explorer);
+                } else if submit {
+                    match do_register(username, password) {
+                        Ok(key) => {
+                            // self.signon_key = key;
+                            // self.profile = Some(username.clone());
+                            next_state = Some(AppState::Explorer);
+                        }
+                        Err(e) => *error = Some(e),
+                    }
+                }
+            }
             AppState::Profile { snippets } => todo!(),
         }
 
@@ -216,6 +286,12 @@ enum AppState {
     Login {
         username: String,
         password: String,
+        error: Option<String>,
+    },
+    Register {
+        username: String,
+        password: String,
+        password_confirm: String,
         error: Option<String>,
     },
 }
@@ -299,10 +375,41 @@ fn do_login(username: &str, password: &str) -> Result<Option<String>, String> {
             let text = response.body_mut().read_to_string().unwrap_or_default();
             let key = serde_json::from_str::<serde_json::Value>(&text)
                 .ok()
-                .and_then(|v| v.get("token")?.as_str().map(str::to_owned));
+                .and_then(|v| v.get("cookie")?.as_str().map(str::to_owned));
             Ok(key)
         }
         401 => Err("Invalid credentials".into()),
+        x => Err(format!("Server status {x}")),
+    }
+}
+
+fn do_register(username: &str, password: &str) -> Result<Option<String>, String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .build()
+        .into();
+
+    let body = serde_json::json!({
+        "username": username,
+        "password": password,
+    })
+    .to_string();
+
+    let mut response = agent
+        .post(API_BASE_URL.to_owned() + "/register")
+        .header("content-type", "application/json")
+        .send(body)
+        .map_err(|e| format!("Request error: {e}"))?;
+
+    match response.status().as_u16() {
+        200 => {
+            let text = response.body_mut().read_to_string().unwrap_or_default();
+            let key = serde_json::from_str::<serde_json::Value>(&text)
+                .ok()
+                .and_then(|v| v.get("token")?.as_str().map(str::to_owned));
+            Ok(key)
+        }
+        401 => Err("Invalid credentials (is your username already taken?)".into()),
         x => Err(format!("Server status {x}")),
     }
 }
