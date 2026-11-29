@@ -65,6 +65,7 @@ async fn main() {
 
     let app = Router::new()
         .route("/api/compile", post(compile_handler))
+        .route("/api/interpret", post(run_interpreter))
         .route("/api/register", post(register))
         .route("/api/authenticate", axum::routing::head(authenticate))
         .route("/api/login", post(login))
@@ -650,5 +651,20 @@ async fn compile_handler(
             StatusCode::UNPROCESSABLE_ENTITY,
             String::from_utf8_lossy(&output.stderr).into_owned(),
         ))
+    }
+}
+
+async fn run_interpreter(payload: String) -> Result<String, (StatusCode, String)> {
+    use std::fmt::Write;
+    let mut uiua = uiua::Uiua::with_safe_sys();
+    match uiua.run_str(&payload) {
+        Ok(_) => {
+            let mut s = String::new();
+            for value in uiua.take_stack() {
+                writeln!(s, "{value}").unwrap();
+            }
+            Ok(s)
+        }
+        Err(err) => Err((StatusCode::UNPROCESSABLE_ENTITY, err.to_string())),
     }
 }

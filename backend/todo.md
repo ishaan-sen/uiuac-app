@@ -1,6 +1,6 @@
 Endpoints
 - [x] Compile
-- [ ] Run interpreter
+- [x] Run interpreter
 - [x] Register
 - [x] Log in
 - [x] Log out
