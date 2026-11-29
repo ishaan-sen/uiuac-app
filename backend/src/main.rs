@@ -65,7 +65,7 @@ async fn main() {
     let app = Router::new()
         .route("/api/compile", post(compile_handler))
         .route("/api/register", post(register))
-        .route("/api/authenticate", axum::routing::head(login))
+        .route("/api/authenticate", axum::routing::head(authenticate))
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
         .route("/api/logout_all", post(logout_all))
