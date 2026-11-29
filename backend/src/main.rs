@@ -440,7 +440,7 @@ async fn save_snippet(
     ))
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, sqlx::FromRow)]
 struct SnippetData {
     uuid: String,
     owner: String,
@@ -448,6 +448,7 @@ struct SnippetData {
     created_at: i64,
     accessed_at: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[sqlx(default)]
     content: Option<String>,
 }
 async fn fetch_snippet(
@@ -460,9 +461,9 @@ async fn fetch_snippet(
         Some(user) if is_user_admin(&state, &user).await => sqlx::query_as(
             "
                 SELECT
-                    owner, is_public,
-                    unixepoch(created_at),
-                    unixepoch(accessed_at),
+                    uuid, owner, is_public,
+                    unixepoch(created_at) as created_at,
+                    unixepoch(accessed_at) as accessed_at,
                     content
                 FROM snippets
                 WHERE uuid = ?;
@@ -471,9 +472,9 @@ async fn fetch_snippet(
         Some(user) => sqlx::query_as(
             "
                 SELECT
-                    owner, is_public,
-                    unixepoch(created_at),
-                    unixepoch(accessed_at),
+                    uuid, owner, is_public,
+                    unixepoch(created_at) as created_at,
+                    unixepoch(accessed_at) as accessed_at,
                     content
                 FROM snippets
                 WHERE
@@ -485,9 +486,9 @@ async fn fetch_snippet(
         None => sqlx::query_as(
             "
                 SELECT
-                    owner, is_public,
-                    unixepoch(created_at),
-                    unixepoch(accessed_at),
+                    uuid, owner, is_public,
+                    unixepoch(created_at) as created_at,
+                    unixepoch(accessed_at) as accessed_at,
                     content
                 FROM snippets
                 WHERE is_public = 1 AND uuid = ?;
@@ -498,14 +499,7 @@ async fn fetch_snippet(
     .fetch_one(&state.db)
     .await
     {
-        Ok((owner, is_public, created_at, accessed_at, content)) => Ok(Json(SnippetData {
-            uuid,
-            owner,
-            is_public,
-            created_at,
-            accessed_at,
-            content: Some(content),
-        })),
+        Ok(snippet_data) => Ok(Json(snippet_data)),
         Err(sqlx::Error::RowNotFound) => Err(StatusCode::UNAUTHORIZED),
         _ => Err(StatusCode::INTERNAL_SERVER_ERROR),
     }
@@ -521,8 +515,8 @@ async fn list_snippets(
             "
                 SELECT
                     uuid, owner, is_public,
-                    unixepoch(created_at),
-                    unixepoch(accessed_at)
+                    unixepoch(created_at) as created_at,
+                    unixepoch(accessed_at) as accessed_at
                 FROM snippets;
             ",
         ),
@@ -530,8 +524,8 @@ async fn list_snippets(
             "
                 SELECT
                     uuid, owner, is_public,
-                    unixepoch(created_at),
-                    unixepoch(accessed_at)
+                    unixepoch(created_at) as created_at,
+                    unixepoch(accessed_at) as accessed_at
                 FROM snippets
                 WHERE is_public = 1 OR owner = ?;
             ",
@@ -541,8 +535,8 @@ async fn list_snippets(
             "
                 SELECT
                     uuid, owner, is_public,
-                    unixepoch(created_at),
-                    unixepoch(accessed_at)
+                    unixepoch(created_at) as created_at,
+                    unixepoch(accessed_at) as accessed_at
                 FROM snippets
                 WHERE is_public = 1;
             ",
@@ -550,19 +544,7 @@ async fn list_snippets(
     }
     .fetch_all(&state.db)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-    .into_iter()
-    .map(
-        |(uuid, owner, is_public, created_at, accessed_at)| SnippetData {
-            uuid,
-            owner,
-            is_public,
-            created_at,
-            accessed_at,
-            content: None,
-        },
-    )
-    .collect();
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(output))
 }
 
