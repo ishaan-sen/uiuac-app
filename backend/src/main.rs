@@ -173,17 +173,59 @@ async fn get_cookie_user(state: &AppState, headers: &HeaderMap) -> Option<String
     if let Some(cookie) = headers
         .get("Cookie")
         .and_then(|cookie_header| cookie_header.to_str().ok())
-        && let Some((user,)) =
-            sqlx::query_as::<_, (String,)>("SELECT user FROM sessions WHERE cookie = ?;")
-                .bind(cookie)
-                .fetch_one(&state.db)
-                .await
-                .ok()
+    {
+        get_cookie_user_impl(state, cookie).await
+    } else {
+        None
+    }
+}
+
+async fn get_cookie_user_impl(state: &AppState, cookie: &str) -> Option<String> {
+    if let Ok((user,)) = sqlx::query_as::<_, (String,)>(
+        "
+        SELECT user FROM sessions
+        WHERE cookie = ?
+        AND accessed_at >= datetime('now', '-10 minutes');
+    ",
+    )
+    .bind(cookie)
+    .fetch_one(&state.db)
+    .await
     {
         Some(user)
     } else {
         None
     }
+}
+
+async fn is_user_admin(state: &AppState, user: &str) -> bool {
+    sqlx::query_as::<_, (bool,)>("SELECT is_admin FROM users WHERE username = ?;")
+        .bind(user)
+        .fetch_one(&state.db)
+        .await
+        .is_ok_and(|(x,)| x)
+}
+
+async fn is_cookie_admin(state: &AppState, headers: &HeaderMap) -> bool {
+    if let Some(user) = get_cookie_user(state, headers).await {
+        is_user_admin(state, &user).await
+    } else {
+        false
+    }
+}
+
+async fn is_authorized_for_user(state: &AppState, headers: &HeaderMap, user: &str) -> bool {
+    let Some(this_user) = get_cookie_user(state, headers).await else {
+        return false;
+    };
+    this_user == user || is_user_admin(state, &this_user).await
+}
+
+async fn is_authorized_for_cookie(state: &AppState, headers: &HeaderMap, cookie: &str) -> bool {
+    let Some(that_user) = get_cookie_user_impl(state, cookie).await else {
+        return false;
+    };
+    is_authorized_for_user(state, headers, &that_user).await
 }
 
 async fn authenticate(State(state): State<AppState>, headers: HeaderMap) -> StatusCode {
@@ -197,8 +239,17 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Result<(),
     if let Some(cookie) = headers
         .get("Cookie")
         .and_then(|cookie_header| cookie_header.to_str().ok())
+        && let Some(target_cookie) = match headers.get("Target-Cookie") {
+            None => Some(cookie),
+            Some(target_cookie_header) if let Ok(target_cookie) = target_cookie_header.to_str() => {
+                is_authorized_for_cookie(&state, &headers, target_cookie)
+                    .await
+                    .then_some(target_cookie)
+            }
+            _ => None,
+        }
         && sqlx::query("DELETE FROM sessions WHERE cookie = ?;")
-            .bind(cookie)
+            .bind(target_cookie)
             .execute(&state.db)
             .await
             .is_ok()
@@ -210,9 +261,18 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Result<(),
 }
 
 async fn logout_all(State(state): State<AppState>, headers: HeaderMap) -> Result<(), StatusCode> {
-    if let Some(user) = get_cookie_user(&state, &headers).await {
+    use std::borrow::Cow;
+    if let Some(target_user) = match headers.get("Target-User") {
+        None => get_cookie_user(&state, &headers).await.map(Cow::from),
+        Some(target_user_header) if let Ok(target_user) = target_user_header.to_str() => {
+            is_authorized_for_user(&state, &headers, target_user)
+                .await
+                .then(|| Cow::from(target_user))
+        }
+        _ => None,
+    } {
         sqlx::query("DELETE FROM sessions WHERE user = ?;")
-            .bind(user)
+            .bind(target_user)
             .execute(&state.db)
             .await
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
