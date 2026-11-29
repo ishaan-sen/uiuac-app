@@ -71,6 +71,7 @@ async fn main() {
         .route("/api/logout", post(logout))
         .route("/api/logout_all", post(logout_all))
         .route("/api/delete_user", delete(delete_user))
+        .route("/api/save_snippet", post(save_snippet))
         .with_state(state);
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:3000")
@@ -230,7 +231,21 @@ async fn is_authorized_for_cookie(state: &AppState, headers: &HeaderMap, cookie:
     is_authorized_for_user(state, headers, &that_user).await
 }
 
+async fn refresh_session(state: &AppState, headers: &HeaderMap) {
+    if let Some(cookie) = headers
+        .get("Cookie")
+        .and_then(|cookie_header| cookie_header.to_str().ok())
+    {
+        let _ =
+            sqlx::query("UPDATE sessions SET accessed_at = CURRENT_TIMESTAMP WHERE cookie = ?;")
+                .bind(cookie)
+                .execute(&state.db)
+                .await;
+    }
+}
+
 async fn authenticate(State(state): State<AppState>, headers: HeaderMap) -> StatusCode {
+    refresh_session(&state, &headers).await;
     match get_cookie_user(&state, &headers).await {
         Some(_) => StatusCode::OK,
         None => StatusCode::UNAUTHORIZED,
@@ -238,6 +253,7 @@ async fn authenticate(State(state): State<AppState>, headers: HeaderMap) -> Stat
 }
 
 async fn logout(State(state): State<AppState>, headers: HeaderMap) -> StatusCode {
+    refresh_session(&state, &headers).await;
     if let Some(cookie) = headers
         .get("Cookie")
         .and_then(|cookie_header| cookie_header.to_str().ok())
@@ -263,6 +279,7 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap) -> StatusCode
 }
 
 async fn logout_all(State(state): State<AppState>, headers: HeaderMap) -> StatusCode {
+    refresh_session(&state, &headers).await;
     if let Some(target_user) = match headers.get("Target-User") {
         None => get_cookie_user(&state, &headers).await.map(Cow::from),
         Some(target_user_header) if let Ok(target_user) = target_user_header.to_str() => {
@@ -286,6 +303,7 @@ async fn logout_all(State(state): State<AppState>, headers: HeaderMap) -> Status
 }
 
 async fn delete_user(State(state): State<AppState>, headers: HeaderMap) -> StatusCode {
+    refresh_session(&state, &headers).await;
     if let Some(target_user) = match headers.get("Target-User") {
         None => get_cookie_user(&state, &headers).await.map(Cow::from),
         Some(target_user_header) if let Ok(target_user) = target_user_header.to_str() => {
@@ -306,6 +324,82 @@ async fn delete_user(State(state): State<AppState>, headers: HeaderMap) -> Statu
     } else {
         StatusCode::UNAUTHORIZED
     }
+}
+
+#[derive(Deserialize)]
+struct SaveSnippetPayload {
+    is_public: bool,
+    content: String,
+}
+#[derive(Serialize)]
+struct SaveSnippetResponse {
+    uuid: String,
+}
+async fn save_snippet(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    snippet: Json<SaveSnippetPayload>,
+) -> Result<(StatusCode, Json<SaveSnippetResponse>), StatusCode> {
+    refresh_session(&state, &headers).await;
+    let uuid = match headers.get("UUID") {
+        Some(uuid_header) => match uuid_header.to_str() {
+            Ok(uuid) => Some(uuid),
+            Err(_) => return Err(StatusCode::BAD_REQUEST),
+        },
+        None => None,
+    };
+    let Some(user) = get_cookie_user(&state, &headers).await else {
+        return Err(StatusCode::UNAUTHORIZED);
+    };
+    let (uuid, is_new) = match uuid {
+        Some(uuid) => (
+            if is_user_admin(&state, &user).await {
+                let uuid_exists: bool =
+                    sqlx::query_scalar("SELECT COUNT(*) FROM snippets WHERE uuid = ?;")
+                        .bind(uuid)
+                        .fetch_one(&state.db)
+                        .await
+                        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                if !uuid_exists {
+                    return Err(StatusCode::NOT_FOUND);
+                }
+                uuid.to_owned()
+            } else {
+                let uuid_accessible: bool = sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM snippets WHERE uuid = ? AND owner = ?;",
+                )
+                .bind(uuid)
+                .bind(&user)
+                .fetch_one(&state.db)
+                .await
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                if !uuid_accessible {
+                    return Err(StatusCode::UNAUTHORIZED);
+                }
+                uuid.to_owned()
+            },
+            false,
+        ),
+        None => (uuid::Uuid::new_v4().to_string(), true),
+    };
+    sqlx::query(
+        "INSERT OR REPLACE INTO snippets (uuid, owner, is_public, content) VALUES (?, ?, ?, ?);",
+    )
+    .bind(&uuid)
+    .bind(user)
+    .bind(snippet.is_public)
+    .bind(&snippet.content)
+    .execute(&state.db)
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok((
+        if is_new {
+            StatusCode::CREATED
+        } else {
+            StatusCode::OK
+        },
+        Json(SaveSnippetResponse { uuid }),
+    ))
 }
 
 async fn compile_handler(
