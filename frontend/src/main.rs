@@ -236,8 +236,7 @@ impl eframe::App for App {
                                             ui.label("Warning: You have unsaved changes.");
                                             ui.button("Discard").clicked()
                                         })
-                                        .map(|r| r.inner)
-                                        .unwrap_or(false)))
+                                        .is_some_and(|r| r.inner)))
                                 && let Ok(response) = self
                                     .agent
                                     .get(format!("{API_BASE_URL}/snippet/{}", snippet.uuid))
@@ -261,7 +260,9 @@ impl eframe::App for App {
 
                             if let Some(profile) = &self.profile
                                 && (snippet.owner == profile.username || profile.is_admin)
-                                && ui.button("Delete").clicked()
+                                && egui::Popup::from_toggle_button_response(&ui.button("Delete"))
+                                    .show(|ui| ui.button("Confirm").clicked())
+                                    .is_some_and(|r| r.inner)
                                 && self
                                     .agent
                                     .delete(format!("{API_BASE_URL}/snippet/{}", snippet.uuid))
