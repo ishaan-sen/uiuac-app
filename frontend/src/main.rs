@@ -227,7 +227,36 @@ impl eframe::App for App {
                             ui.label(format_datetime(snippet.accessed_at));
                             // ui.label(&snippet.uuid);
 
-                            let _ = ui.button("Open");
+                            let open_button = ui.button("Open");
+                            if ((!self.snippet_modified && open_button.clicked())
+                                || (self.snippet_modified
+                                    && egui::Popup::from_toggle_button_response(&open_button)
+                                        .show(|ui| {
+                                            ui.label("Warning: You have unsaved changes.");
+                                            ui.button("Discard").clicked()
+                                        })
+                                        .map(|r| r.inner)
+                                        .unwrap_or(false)))
+                                && let Ok(response) = self
+                                    .agent
+                                    .get(format!("{API_BASE_URL}/snippet/{}", snippet.uuid))
+                                    .call()
+                                && let Ok(snippet) = response.into_body().read_json::<Snippet>()
+                            {
+                                self.snippet_title = snippet.title.clone();
+                                self.code = snippet.content.clone().unwrap_or_default();
+                                if let Some(profile) = &self.profile
+                                    && profile.username == snippet.owner
+                                {
+                                    self.snippet_uuid = Some(snippet.uuid.clone());
+                                    self.snippet_is_public = snippet.is_public;
+                                } else {
+                                    self.snippet_uuid = None;
+                                    self.snippet_is_public = false;
+                                }
+                                self.compiled = Err(OutputErr::NoCode);
+                                next_state = Some(AppState::Explorer);
+                            }
 
                             if let Some(profile) = &self.profile
                                 && (snippet.owner == profile.username || profile.is_admin)
