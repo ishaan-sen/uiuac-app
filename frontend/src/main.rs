@@ -578,7 +578,7 @@ impl App {
                         };
                         if self
                             .agent
-                            .post(format!("{API_BASE_URL}/snippet/{}", uuid))
+                            .put(format!("{API_BASE_URL}/snippet/{}", uuid))
                             .send_json(snippet_data)
                             .is_ok()
                         {
