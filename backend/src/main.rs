@@ -756,6 +756,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_interpreter() {
+        let result = run_interpreter("+ 1 2".to_string()).await;
+        assert_eq!(result.unwrap(), "3\n");
+    }
+
+    #[tokio::test]
+    async fn test_interpreter_empty_program() {
+        let result = run_interpreter(String::new()).await;
+        assert_eq!(result.unwrap(), "");
+    }
+
+    #[tokio::test]
+    async fn test_interpreter_syntax_error() {
+        let result = run_interpreter("💀".to_string()).await;
+        let (status, _msg) = result.unwrap_err();
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    #[tokio::test]
     async fn test_affirm_admin_exists() -> Result<(), BackendError> {
         let db = test_db().await;
 
