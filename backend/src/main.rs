@@ -834,6 +834,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_logout_all() {
+        let server = make_test_server().await;
+
+        server
+            .post("/api/register")
+            .json(&json!({ "username": "dillomshaan", "password": "password1" }))
+            .await
+            .assert_status(StatusCode::CREATED);
+
+        let a = server
+            .post("/api/login")
+            .json(&json!({ "username": "dillomshaan", "password": "password1" }))
+            .await
+            .cookie("session");
+        let b = server
+            .post("/api/login")
+            .json(&json!({ "username": "dillomshaan", "password": "password1" }))
+            .await
+            .cookie("session");
+
+        server.post("/api/logout_all").add_cookie(a.clone()).await;
+
+        server
+            .method(axum::http::Method::HEAD, "/api/authenticate")
+            .add_cookie(a)
+            .await
+            .assert_status(StatusCode::UNAUTHORIZED);
+        server
+            .method(axum::http::Method::HEAD, "/api/authenticate")
+            .add_cookie(b)
+            .await
+            .assert_status(StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
     async fn test_affirm_admin_exists() -> Result<(), BackendError> {
         let db = test_db().await;
 
