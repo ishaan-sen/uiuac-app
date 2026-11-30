@@ -23,6 +23,7 @@ enum BackendError {
     HashError(#[from] argon2::password_hash::Error),
 }
 
+/// Possible formats that can be emitted by compile/run orders
 #[derive(Deserialize, Clone, Copy)]
 #[serde(rename_all = "snake_case")]
 enum Emit {
@@ -43,12 +44,6 @@ impl Emit {
     }
 }
 
-#[derive(Deserialize)]
-struct CompilePayload {
-    code: String,
-    emit: Emit,
-}
-
 #[derive(Clone)]
 struct AppState {
     db: SqlitePool,
@@ -56,19 +51,26 @@ struct AppState {
 
 #[tokio::main]
 async fn main() {
+    // Create database connection
     let db = SqlitePool::connect("sqlite:database.db?mode=rwc")
         .await
         .unwrap();
 
+    // Initialize the database schema from an SQL file
+    // Will not mangle the database if it has already been initialized previously
     sqlx::query(include_str!("init_db.sql"))
         .execute(&db)
         .await
         .unwrap();
 
+    // If there aren't any admin accounts (for instance, because the only admin)
+    // deleted their own account or revoked their own admin privileges, create a
+    // new admin account with default username "admin" and password "admin"
     affirm_admin_exists(&db).await.unwrap();
 
     let app = create_app(db);
 
+    // Listen for requests
     let listener = tokio::net::TcpListener::bind("127.0.0.1:3000")
         .await
         .unwrap();
@@ -79,6 +81,7 @@ async fn main() {
 fn create_app(db: SqlitePool) -> Router {
     let state = AppState { db };
 
+    // Bind handler functions to all API endpoints.
     Router::new()
         .route("/api/compile", post(compile_handler))
         .route("/api/interpret", post(run_interpreter))
@@ -103,6 +106,9 @@ fn create_app(db: SqlitePool) -> Router {
         .with_state(state)
 }
 
+/// Ensure database administrability by making sure there exists at least one admin account
+///
+/// If no admin accounts exist, this will create one with default credentials of "admin" and "admin"
 async fn affirm_admin_exists(db: &SqlitePool) -> Result<(), BackendError> {
     let admin_count: u32 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE is_admin = 1;")
         .fetch_one(db)
@@ -130,16 +136,22 @@ struct RegisterPayload {
     username: String,
     password: String,
 }
+/// Register a new user
 async fn register(
     State(state): State<AppState>,
     Json(payload): Json<RegisterPayload>,
 ) -> Result<StatusCode, StatusCode> {
+    // Create a cryptographically secure salted hash of the user's password to
+    // store in the database.
     let argon = Argon2::default();
     let password_hash = argon
         .hash_password(payload.password.as_bytes())
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .to_string();
 
+    // Attempt to add the user to the database. If the username already
+    // exists, this operation will fail and cause the endpoint to return
+    // HTTP 409 (Conflict).
     sqlx::query("INSERT INTO users (username, password_hash) VALUES (?, ?);")
         .bind(payload.username)
         .bind(password_hash)
@@ -155,12 +167,17 @@ struct LoginPayload {
     username: String,
     password: String,
 }
-
+/// Log in an existing user and return a session cookie
 async fn login(
     State(state): State<AppState>,
     cookies: CookieJar,
     Json(payload): Json<LoginPayload>,
 ) -> Result<(StatusCode, CookieJar), StatusCode> {
+    // Look up the given username in the database and, if it exists, securely
+    // check the submitted password against the salted hash. If this check
+    // fails or the username doesn't exist, we return HTTP 401 (Unauthorized)
+    // regardless, meaning an unauthorized user cannot use this endpoint to
+    // find out what account names exist.
     let argon = Argon2::default();
     if let Some(expected_hash) =
         sqlx::query_scalar::<_, String>("SELECT password_hash FROM users WHERE username = ?;")
@@ -176,6 +193,8 @@ async fn login(
             _ => return Err(StatusCode::INTERNAL_SERVER_ERROR),
         }
     {
+        // Create a random 128 bit string and put it in hex format to make
+        // the user's session cookie.
         let int: u128 = rand::random();
         let cookie = format!("{int:032x}");
 
@@ -186,6 +205,9 @@ async fn login(
             .await
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
+        // Send the session cookie under the name "session" via the standard
+        // `Set-Cookie` response header. The specifics here are handled by
+        // the Rust library using its `CookieJar` type.
         let updated_cookies = cookies.add(Cookie::new("session", cookie));
 
         Ok((StatusCode::NO_CONTENT, updated_cookies))
@@ -194,6 +216,7 @@ async fn login(
     }
 }
 
+/// Get the signed-in user corresponding to the current session cookie, if any
 async fn get_cookie_user(state: &AppState, cookies: &CookieJar) -> Option<String> {
     match cookies.get("session") {
         Some(cookie) => get_cookie_user_impl(state, cookie.value()).await,
@@ -201,6 +224,7 @@ async fn get_cookie_user(state: &AppState, cookies: &CookieJar) -> Option<String
     }
 }
 
+/// Get the signed-in user corresponding to some session cookie, if any
 async fn get_cookie_user_impl(state: &AppState, cookie: &str) -> Option<String> {
     sqlx::query_scalar::<_, String>("SELECT user FROM active_sessions WHERE cookie = ?;")
         .bind(cookie)
@@ -209,6 +233,7 @@ async fn get_cookie_user_impl(state: &AppState, cookie: &str) -> Option<String> 
         .ok()
 }
 
+/// Check if a user has admin status, falling back to false for nonexistent users
 async fn is_user_admin(state: &AppState, user: &str) -> bool {
     sqlx::query_scalar("SELECT is_admin FROM users WHERE username = ?;")
         .bind(user)
@@ -217,6 +242,7 @@ async fn is_user_admin(state: &AppState, user: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Check if the currently signed-in user is an admin
 async fn is_cookie_admin(state: &AppState, cookies: &CookieJar) -> bool {
     if let Some(user) = get_cookie_user(state, cookies).await {
         is_user_admin(state, &user).await
@@ -225,6 +251,9 @@ async fn is_cookie_admin(state: &AppState, cookies: &CookieJar) -> bool {
     }
 }
 
+/// Check if the currently signed-in user is authorized to manage the given
+/// user. This is only the case if the target user is the signed-in user or
+/// the signed-in user is an admin.
 async fn is_authorized_for_user(state: &AppState, cookies: &CookieJar, user: &str) -> bool {
     let Some(this_user) = get_cookie_user(state, cookies).await else {
         return false;
@@ -232,6 +261,8 @@ async fn is_authorized_for_user(state: &AppState, cookies: &CookieJar, user: &st
     this_user == user || is_user_admin(state, &this_user).await
 }
 
+/// Check if the currently signed-in user is authorized to manage the user
+/// whose signin corresponds to the given cookie.
 async fn is_authorized_for_cookie(state: &AppState, cookies: &CookieJar, cookie: &str) -> bool {
     let Some(that_user) = get_cookie_user_impl(state, cookie).await else {
         return false;
@@ -239,6 +270,9 @@ async fn is_authorized_for_cookie(state: &AppState, cookies: &CookieJar, cookie:
     is_authorized_for_user(state, cookies, &that_user).await
 }
 
+/// Update the `accessed_at` timestamp of the currently signed-in user's
+/// session cookie. This function is invoked anywhere the session cookie
+/// is used, and delays the session from timing out due to inactivity.
 async fn refresh_session(state: &AppState, cookies: &CookieJar) {
     if let Some(cookie) = cookies.get("session") {
         let _ = sqlx::query(
@@ -254,6 +288,10 @@ async fn refresh_session(state: &AppState, cookies: &CookieJar) {
     }
 }
 
+/// Convenience endpoint for checking if the current cookie is valid
+///
+/// Returns HTTP 204 (No Content) on successful authentication or
+/// HTTP 401 (Unauthorized) on unsuccessful.
 async fn authenticate(State(state): State<AppState>, cookies: CookieJar) -> StatusCode {
     refresh_session(&state, &cookies).await;
     match get_cookie_user(&state, &cookies).await {
@@ -262,6 +300,16 @@ async fn authenticate(State(state): State<AppState>, cookies: CookieJar) -> Stat
     }
 }
 
+/// Endpoint to log out a specific session
+///
+/// By default, this logs out the currenty signed-in session, but it can
+/// optionally be provided a specific session ID to log out. In the latter
+/// case, the signed-in user must have permission to sign out the target
+/// session, meaning it is either one of that user's own sessions or the
+/// signed-in user is an admin and thus allowed to log out anyone. Also
+/// note that for security, a session ID is not the same as a session's
+/// cookie. The former is what is sent to an admin when they list active
+/// sessions, and what is provided to this endpoint.
 async fn logout(
     State(state): State<AppState>,
     target_session_id: Option<Path<String>>,
@@ -293,6 +341,11 @@ async fn logout(
     }
 }
 
+/// Endpoint to log out all sessions belonging to a user
+///
+/// Similarly to the session logout endpoint, this defaults to the current
+/// user, but can be provided a target username, in which case the current
+/// user must either be the target user or be an admin.
 async fn logout_all(
     State(state): State<AppState>,
     target_user: Option<Path<String>>,
@@ -325,6 +378,11 @@ struct SessionMetadata {
     created_at: i64,
     accessed_at: i64,
 }
+/// Endpoint to list active sessions
+///
+/// This endpoint is only allowed for admin users, and lists all active
+/// sessions across all users, including each session's corresponding
+/// username, session ID, and timestamp metadata.
 async fn list_sessions(
     State(state): State<AppState>,
     cookies: CookieJar,
@@ -348,6 +406,12 @@ async fn list_sessions(
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
+/// Endpoint to delete a user account
+///
+/// By default, acts on the current user, but can also be provided a target
+/// username, in which case the current user must be either the target or an
+/// admin. Deleting a user will also delete all of their active sessions and
+/// all of their saved snippets.
 async fn delete_user(
     State(state): State<AppState>,
     target_user: Option<Path<String>>,
@@ -373,6 +437,9 @@ async fn delete_user(
     }
 }
 
+/// Endpoint to change whether a user is an admin
+///
+/// This is only allowed for use by admins.
 async fn update_admin_status(
     State(state): State<AppState>,
     Path(target_user): Path<String>,
@@ -406,6 +473,9 @@ struct UserMetadata {
     is_admin: bool,
     created_at: i64,
 }
+/// Endpoint to list all user accounts
+///
+/// Only allowed for admins.
 async fn list_users(
     State(state): State<AppState>,
     cookies: CookieJar,
@@ -421,6 +491,9 @@ async fn list_users(
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
+/// Endpoint to fetch metadata about a specific user
+///
+/// Current user must be the target user or be an admin.
 async fn fetch_user(
     State(state): State<AppState>,
     Path(target_user): Path<String>,
@@ -456,6 +529,15 @@ struct SaveSnippetPayload {
 struct SaveSnippetResponse {
     uuid: String,
 }
+/// Endpoint to save a code snippet to the database
+///
+/// Requires the user to be signed in. If no UUID is provided, a new UUID is
+/// created for the snippet and returned in the response. If a UUID is
+/// provided, it must exist and must be owned by the current user unless the
+/// current user is an admin. If so, the existing entry is overwritten with
+/// the new one.
+/// Success can return either HTTP 201 (Created) or HTTP 200 (OK) depending
+/// on whether a new snippet was created or an existing one was overwritten.
 async fn save_snippet(
     State(state): State<AppState>,
     uuid: Option<Path<String>>,
@@ -464,12 +546,15 @@ async fn save_snippet(
 ) -> Result<(StatusCode, Json<SaveSnippetResponse>), StatusCode> {
     refresh_session(&state, &cookies).await;
     let uuid = uuid.map(|Path(uuid)| uuid);
+    // If the user is signed out, fail immediately
     let Some(user) = get_cookie_user(&state, &cookies).await else {
         return Err(StatusCode::UNAUTHORIZED);
     };
     let (uuid, is_new) = match uuid {
+        // Attempting to overwrite an existing UUID.
         Some(uuid) => (
             if is_user_admin(&state, &user).await {
+                // An admin just requires the UUID exist at all.
                 let uuid_exists: bool =
                     sqlx::query_scalar("SELECT COUNT(*) FROM snippets WHERE uuid = ?;")
                         .bind(&uuid)
@@ -481,6 +566,7 @@ async fn save_snippet(
                 }
                 uuid
             } else {
+                // A regular user must own the existing snippet.
                 let uuid_accessible: bool = sqlx::query_scalar(
                     "SELECT COUNT(*) FROM snippets WHERE uuid = ? AND owner = ?;",
                 )
@@ -496,9 +582,11 @@ async fn save_snippet(
             },
             false,
         ),
+        // If no existing UUID is provided, generate a new one.
         None => (uuid::Uuid::new_v4().to_string(), true),
     };
 
+    // Save the snippet and its metadata.
     sqlx::query(
         "
             INSERT INTO snippets (uuid, owner, is_public, title, content)
@@ -541,6 +629,13 @@ struct SnippetData {
     #[sqlx(default)]
     content: Option<String>,
 }
+/// Endpoint to fetch saved snippet data for a specific snippet
+///
+/// The current user must have access to the snippet, meaning that at
+/// least one of the following is true:
+/// 1. The snippet is public.
+/// 2. The user is an admin.
+/// 3. The user owns th snippet.
 async fn fetch_snippet(
     State(state): State<AppState>,
     Path(uuid): Path<String>,
@@ -548,6 +643,7 @@ async fn fetch_snippet(
 ) -> Result<Json<SnippetData>, StatusCode> {
     refresh_session(&state, &cookies).await;
     match match get_cookie_user(&state, &cookies).await {
+        // Admin user, query for any matching snippet.
         Some(user) if is_user_admin(&state, &user).await => sqlx::query_as(
             "
                 SELECT
@@ -559,6 +655,7 @@ async fn fetch_snippet(
                 WHERE uuid = ?;
             ",
         ),
+        // Regular user, require a match also have this user as the owner.
         Some(user) => sqlx::query_as(
             "
                 SELECT
@@ -573,6 +670,7 @@ async fn fetch_snippet(
             ",
         )
         .bind(user),
+        // Signed-out user, require the snippet to be public.
         None => sqlx::query_as(
             "
                 SELECT
@@ -595,6 +693,13 @@ async fn fetch_snippet(
     }
 }
 
+/// Endpoint to list metadata about visible snippets
+///
+/// Returns a list of metadata (UUID, title, author, timestamps, no content)
+/// pertaining to the snippets that are visible to the current user.
+/// 1. Signed-out: includes public snippets
+/// 2. Normal user: includes public snippets and own snippets
+/// 3. Admin user: includes all snippets
 async fn list_snippets(
     State(state): State<AppState>,
     cookies: CookieJar,
@@ -641,6 +746,9 @@ async fn list_snippets(
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
+/// Endpoint to delete a stored snippet
+///
+/// Current user must own the snippet or be an admin.
 async fn delete_snippet(
     State(state): State<AppState>,
     Path(uuid): Path<String>,
@@ -679,6 +787,15 @@ async fn delete_snippet(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(Deserialize)]
+struct CompilePayload {
+    code: String,
+    emit: Emit,
+}
+
+/// Handle a request to run the compiler
+///
+/// This is allowed for all users, and does not require authentication.
 async fn compile_handler(
     Json(payload): Json<CompilePayload>,
 ) -> Result<String, (StatusCode, String)> {
@@ -726,6 +843,9 @@ async fn compile_handler(
     }
 }
 
+/// Handle a request to run the interpreter
+///
+/// This is allowed for all users, and does not require authentication.
 async fn run_interpreter(payload: String) -> Result<String, (StatusCode, String)> {
     use std::fmt::Write;
     let mut uiua = uiua::Uiua::with_safe_sys();
@@ -741,6 +861,9 @@ async fn run_interpreter(payload: String) -> Result<String, (StatusCode, String)
     }
 }
 
+/// Handle a request to run the code formatter
+///
+/// This is allowed for all users, and does not require authentication.
 async fn format_code(payload: String) -> Result<String, (StatusCode, String)> {
     uiua::format::format_str(&payload, &uiua::format::FormatConfig::default())
         .map(|output| output.output)
