@@ -739,3 +739,48 @@ async fn format_code(payload: String) -> Result<String, (StatusCode, String)> {
         .map(|output| output.output)
         .map_err(|err| (StatusCode::UNPROCESSABLE_ENTITY, err.to_string()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn test_db() -> SqlitePool {
+        let db = SqlitePool::connect("sqlite::memory:")
+            .await
+            .expect("failed to create db");
+        sqlx::query(include_str!("init_db.sql"))
+            .execute(&db)
+            .await
+            .expect("failed to run init script");
+        db
+    }
+
+    #[tokio::test]
+    async fn test_affirm_admin_exists() -> Result<(), BackendError> {
+        let db = test_db().await;
+
+        let admin_count: u32 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE is_admin = 1;")
+            .fetch_one(&db)
+            .await?;
+
+        assert_eq!(admin_count, 0, "should be empty");
+
+        affirm_admin_exists(&db).await?;
+
+        let admin_count: u32 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE is_admin = 1;")
+            .fetch_one(&db)
+            .await?;
+
+        assert_eq!(admin_count, 1, "one admin should exist after affirm");
+
+        affirm_admin_exists(&db).await?; // shouldn't duplicate
+
+        let admin_count: u32 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE is_admin = 1;")
+            .fetch_one(&db)
+            .await?;
+
+        assert_eq!(admin_count, 1, "second call shouldn't duplicate the admin");
+
+        Ok(())
+    }
+}
