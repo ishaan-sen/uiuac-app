@@ -179,6 +179,7 @@ impl eframe::App for App {
                 }
             }
             AppState::BrowseSnippets { filter, snippets } => {
+                let mut remove_i = None::<usize>;
                 egui::CentralPanel::default().show(ui, |ui| {
                     if ui.button("Back").clicked() {
                         next_state = Some(AppState::Explorer);
@@ -217,7 +218,7 @@ impl eframe::App for App {
                         // ui.label("ID");
                         ui.end_row();
 
-                        for snippet in snippets {
+                        for (i, snippet) in snippets.iter().enumerate() {
                             if skip_snippet(snippet) {
                                 continue;
                             }
@@ -260,14 +261,23 @@ impl eframe::App for App {
 
                             if let Some(profile) = &self.profile
                                 && (snippet.owner == profile.username || profile.is_admin)
+                                && ui.button("Delete").clicked()
+                                && self
+                                    .agent
+                                    .delete(format!("{API_BASE_URL}/snippet/{}", snippet.uuid))
+                                    .call()
+                                    .is_ok()
                             {
-                                let _ = ui.button("Delete");
+                                remove_i = Some(i);
                             }
 
                             ui.end_row();
                         }
                     })
                 });
+                if let Some(i) = remove_i {
+                    snippets.remove(i);
+                }
             }
             AppState::ManageUsers { users } => {
                 let mut remove_i = None::<usize>;
