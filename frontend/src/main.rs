@@ -585,8 +585,10 @@ impl App {
                             self.snippet_modified = false;
                         }
                     }
-                    ui.text_edit_singleline(&mut self.snippet_title);
-                    ui.checkbox(&mut self.snippet_is_public, "Public");
+                    self.snippet_modified |=
+                        ui.text_edit_singleline(&mut self.snippet_title).changed();
+                    self.snippet_modified |=
+                        ui.checkbox(&mut self.snippet_is_public, "Public").changed();
                     if let Some(uuid) = &self.snippet_uuid {
                         ui.separator();
                         ui.label(uuid);
