@@ -834,6 +834,57 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_session_lifecycle() {
+        let server = make_test_server().await;
+
+        server
+            .method(axum::http::Method::HEAD, "/api/authenticate")
+            .await
+            .assert_status(StatusCode::UNAUTHORIZED);
+
+        server
+            .post("/api/register")
+            .json(&json!({ "username": "dillomshaan", "password": "password1" }))
+            .await
+            .assert_status(StatusCode::CREATED);
+
+        server
+            .post("/api/login")
+            .json(&json!({ "username": "dillomshaan", "password": "wrong" }))
+            .await
+            .assert_status(StatusCode::UNAUTHORIZED);
+
+        server
+            .post("/api/login")
+            .json(&json!({ "username": "dillomshaatthew", "password": "password2" }))
+            .await
+            .assert_status(StatusCode::UNAUTHORIZED);
+
+        let login_res = server
+            .post("/api/login")
+            .json(&json!({ "username": "dillomshaan", "password": "password1" }))
+            .await;
+
+        let session_cookie = login_res.cookie("session");
+
+        server
+            .method(axum::http::Method::HEAD, "/api/authenticate")
+            .add_cookie(session_cookie.clone())
+            .await;
+
+        server
+            .post("/api/logout")
+            .add_cookie(session_cookie.clone())
+            .await;
+
+        server
+            .method(axum::http::Method::HEAD, "/api/authenticate")
+            .add_cookie(session_cookie)
+            .await
+            .assert_status(StatusCode::UNAUTHORIZED); // should be unable to log in after a logout
+    }
+
+    #[tokio::test]
     async fn test_logout_all() {
         let server = make_test_server().await;
 
