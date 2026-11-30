@@ -178,7 +178,11 @@ impl eframe::App for App {
                     }
                 }
             }
-            AppState::BrowseSnippets { filter, snippets } => {
+            AppState::BrowseSnippets {
+                filter,
+                search_query,
+                snippets,
+            } => {
                 let mut remove_i = None::<usize>;
                 egui::CentralPanel::default().show(ui, |ui| {
                     if ui.button("Back").clicked() {
@@ -199,17 +203,41 @@ impl eframe::App for App {
                     } else {
                         *filter = SnippetFilterMode::Public;
                     }
-                    let skip_snippet = |snippet: &Snippet| {
+
+                    ui.add(egui::TextEdit::singleline(search_query).hint_text("Search"));
+
+                    let display_snippet = |snippet: &Snippet| {
                         if *filter == SnippetFilterMode::All {
-                            false
+                            true
                         } else if let Some(profile) = &self.profile
                             && *filter == SnippetFilterMode::Mine
                         {
-                            snippet.owner != profile.username
+                            snippet.owner == profile.username
                         } else {
-                            !snippet.is_public
+                            snippet.is_public
                         }
                     };
+
+                    let mut matcher = code_fuzzy_match::FuzzyMatcher::new();
+
+                    let mut items: Vec<_> = snippets
+                        .iter()
+                        .enumerate()
+                        .filter(|&(_, sn)| display_snippet(sn))
+                        .filter_map(|(i, sn)| {
+                            if search_query.is_empty() {
+                                Some((i, 0, sn))
+                            } else if *search_query == sn.uuid {
+                                Some((i, usize::MAX, sn))
+                            } else {
+                                matcher
+                                    .fuzzy_match(&sn.title, search_query)
+                                    .map(|score| (score, i, sn))
+                            }
+                        })
+                        .collect();
+                    items.sort_by_key(|&(score, _, sn)| std::cmp::Reverse((score, sn.accessed_at)));
+
                     egui::Grid::new("browse_snippets").show(ui, |ui| {
                         ui.label("Title");
                         ui.label("Author");
@@ -218,10 +246,7 @@ impl eframe::App for App {
                         // ui.label("ID");
                         ui.end_row();
 
-                        for (i, snippet) in snippets.iter().enumerate() {
-                            if skip_snippet(snippet) {
-                                continue;
-                            }
+                        for (i, _, snippet) in items {
                             ui.label(&snippet.title);
                             ui.label(&snippet.owner);
                             ui.label(format_datetime(snippet.created_at));
@@ -537,6 +562,7 @@ impl App {
                     {
                         next_state = Some(AppState::BrowseSnippets {
                             filter: SnippetFilterMode::default(),
+                            search_query: String::new(),
                             snippets,
                         });
                     }
@@ -657,6 +683,7 @@ enum AppState {
     Explorer,
     BrowseSnippets {
         filter: SnippetFilterMode,
+        search_query: String,
         snippets: Vec<Snippet>,
     },
     Login {
