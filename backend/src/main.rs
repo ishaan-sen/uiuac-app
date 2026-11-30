@@ -775,6 +775,12 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_formatter() {
+        let result = format_code("wrench set mul,2 5 5".to_string()).await;
+        assert_eq!(result.unwrap(), "-⊸¬ °⊸×₂5 5\n");
+    }
+
+    #[tokio::test]
     async fn test_affirm_admin_exists() -> Result<(), BackendError> {
         let db = test_db().await;
 
