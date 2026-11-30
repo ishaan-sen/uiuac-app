@@ -71,7 +71,7 @@ impl eframe::App for App {
 
                 egui::CentralPanel::default().show(ui, |ui| {
                     ui.vertical_centered(|ui| {
-                        ui.heading("sign in");
+                        ui.heading("Sign in");
 
                         let user_resp =
                             ui.add(egui::TextEdit::singleline(username).hint_text("Username"));
@@ -143,7 +143,7 @@ impl eframe::App for App {
                             || pass_conf_resp.lost_focus())
                             && ui.input(|i| i.key_pressed(egui::Key::Enter));
 
-                        if (ui.button("Sign in").clicked() || enter)
+                        if (ui.button("Register").clicked() || enter)
                             && (password == password_confirm)
                         {
                             submit = true;
