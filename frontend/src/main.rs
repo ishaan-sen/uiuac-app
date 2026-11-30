@@ -423,7 +423,14 @@ impl App {
                 ui.selectable_value(&mut self.target, Target::Uasm, "Uasm");
                 ui.selectable_value(&mut self.target, Target::Uir, "UIR");
                 ui.selectable_value(&mut self.target, Target::Tir, "TIR");
-                if ui.button("Compile").clicked() {
+                if ui
+                    .button(if self.target == Target::Interpreter {
+                        "Run"
+                    } else {
+                        "Compile"
+                    })
+                    .clicked()
+                {
                     if let Ok(fmt_response) = self
                         .agent
                         .post(format!("{API_BASE_URL}/format"))
