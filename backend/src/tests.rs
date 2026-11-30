@@ -19,32 +19,7 @@ async fn make_test_server() -> TestServer {
 
     affirm_admin_exists(&db).await.unwrap();
 
-    let state = AppState { db };
-
-    let app = Router::new()
-        .route("/api/compile", post(compile_handler))
-        .route("/api/interpret", post(run_interpreter))
-        .route("/api/format", post(format_code))
-        .route("/api/register", post(register))
-        .route("/api/authenticate", axum::routing::head(authenticate))
-        .route("/api/login", post(login))
-        .route("/api/logout", post(logout))
-        .route("/api/logout/{target_session_id}", post(logout))
-        .route("/api/logout_all", post(logout_all))
-        .route("/api/logout_all/{target_user}", post(logout_all))
-        .route("/api/session", get(list_sessions))
-        .route("/api/user", get(list_users))
-        .route("/api/user/{target_user}", get(fetch_user))
-        .route("/api/user/{target_user}", delete(delete_user))
-        .route("/api/user/{target_user}/is_admin", put(update_admin_status))
-        .route("/api/snippet", post(save_snippet))
-        .route("/api/snippet/{uuid}", put(save_snippet))
-        .route("/api/snippet", get(list_snippets))
-        .route("/api/snippet/{uuid}", get(fetch_snippet))
-        .route("/api/snippet/{uuid}", delete(delete_snippet))
-        .with_state(state);
-
-    TestServer::new(app)
+    TestServer::new(create_app(db))
 }
 
 #[tokio::test]
