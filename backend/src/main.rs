@@ -12,6 +12,9 @@ use std::borrow::Cow;
 use std::process::Stdio;
 use tokio::{io::AsyncWriteExt, process::Command};
 
+#[cfg(test)]
+mod tests;
+
 #[derive(thiserror::Error, Debug)]
 enum BackendError {
     #[error("Database error: {0}")]
@@ -64,9 +67,19 @@ async fn main() {
 
     affirm_admin_exists(&db).await.unwrap();
 
+    let app = create_app(db);
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:3000")
+        .await
+        .unwrap();
+
+    axum::serve(listener, app).await.unwrap();
+}
+
+fn create_app(db: SqlitePool) -> Router {
     let state = AppState { db };
 
-    let app = Router::new()
+    Router::new()
         .route("/api/compile", post(compile_handler))
         .route("/api/interpret", post(run_interpreter))
         .route("/api/format", post(format_code))
@@ -87,13 +100,7 @@ async fn main() {
         .route("/api/snippet", get(list_snippets))
         .route("/api/snippet/{uuid}", get(fetch_snippet))
         .route("/api/snippet/{uuid}", delete(delete_snippet))
-        .with_state(state);
-
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:3000")
-        .await
-        .unwrap();
-
-    axum::serve(listener, app).await.unwrap();
+        .with_state(state)
 }
 
 async fn affirm_admin_exists(db: &SqlitePool) -> Result<(), BackendError> {
