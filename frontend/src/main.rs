@@ -11,6 +11,38 @@ struct Profile {
     is_admin: bool,
 }
 
+/// The possible screens for the application to be on
+#[derive(Default)]
+enum AppState {
+    /// The main screen with the code editor
+    #[default]
+    MainPage,
+    /// Snippet explorer screen
+    BrowseSnippets {
+        filter: SnippetFilterMode,
+        search_query: String,
+        snippets: Vec<Snippet>,
+    },
+    /// Login screen
+    Login {
+        username: String,
+        password: String,
+        error: Option<String>,
+    },
+    /// New user registration screen
+    Register {
+        username: String,
+        password: String,
+        password_confirm: String,
+        error: Option<String>,
+    },
+    /// (Admin panel) User management screen
+    ManageUsers { users: Vec<UserMetadata> },
+    /// (Admin panel) Active session manaagement screen
+    ManageSessions { sessions: Vec<SessionMetadata> },
+}
+
+/// The top level data structure for the application
 struct App {
     state: AppState,
     agent: Agent,
@@ -56,11 +88,12 @@ impl App {
     }
 }
 impl eframe::App for App {
+    // Entrypoint for GUI definition
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let mut next_state: Option<AppState> = None;
 
         match &mut self.state {
-            AppState::Explorer => next_state = self.draw_explorer(ui),
+            AppState::MainPage => next_state = self.draw_explorer(ui),
             AppState::Login {
                 username,
                 password,
@@ -69,6 +102,12 @@ impl eframe::App for App {
                 let mut submit = false;
                 let mut cancel = false;
 
+                // Login screen, comprises centered, vertically stacked:
+                // - "Sign in" heading
+                // - username text entry
+                // - password text entry
+                // - "Sign in" button
+                // - "Cancel" button
                 egui::CentralPanel::default().show(ui, |ui| {
                     ui.vertical_centered(|ui| {
                         ui.heading("Sign in");
@@ -98,15 +137,19 @@ impl eframe::App for App {
                 });
 
                 if cancel {
-                    next_state = Some(AppState::Explorer);
+                    // If cancel button pressed, return to the main screen without changing any other state
+                    next_state = Some(AppState::MainPage);
                 } else if submit {
+                    // If log in button pressed, attempt to log in with the given
+                    // credentials, showing a failed authendication message if
+                    // a 401 error was received.
                     match do_login(&self.agent, username, password) {
                         Ok(_) => {
                             self.profile = Some(Profile {
                                 username: username.clone(),
                                 is_admin: user_is_admin(&self.agent, username).unwrap_or(false),
                             });
-                            next_state = Some(AppState::Explorer);
+                            next_state = Some(AppState::MainPage);
                         }
                         Err(e) => *error = Some(e),
                     }
@@ -162,8 +205,11 @@ impl eframe::App for App {
                 });
 
                 if cancel {
-                    next_state = Some(AppState::Explorer);
+                    // If cancel button pressed, return to the main screen without changing any other state
+                    next_state = Some(AppState::MainPage);
                 } else if submit {
+                    // If register button pressed, attempt to register with the given
+                    // credentials, showing a failure message if a 409 error was received.
                     match do_register(&self.agent, username, password)
                         .and_then(|_| do_login(&self.agent, username, password))
                     {
@@ -172,7 +218,7 @@ impl eframe::App for App {
                                 username: username.clone(),
                                 is_admin: user_is_admin(&self.agent, username).unwrap_or(false),
                             });
-                            next_state = Some(AppState::Explorer);
+                            next_state = Some(AppState::MainPage);
                         }
                         Err(e) => *error = Some(e),
                     }
@@ -186,8 +232,14 @@ impl eframe::App for App {
                 let mut remove_i = None::<usize>;
                 egui::CentralPanel::default().show(ui, |ui| {
                     if ui.button("Back").clicked() {
-                        next_state = Some(AppState::Explorer);
+                        // Return to main page
+                        next_state = Some(AppState::MainPage);
                     }
+                    // If the user is signed in, allow switching between different
+                    // snippet lists, including own snippets and public snippets.
+                    // If the user is an admin, also allow viewing all snippets.
+                    // On the other hand, if the user is signed out, do not
+                    // present any options and simply show public snippets.
                     if let Some(profile) = &self.profile {
                         ui.horizontal(|ui| {
                             ui.selectable_value(filter, SnippetFilterMode::Mine, "My snippets");
@@ -204,8 +256,11 @@ impl eframe::App for App {
                         *filter = SnippetFilterMode::Public;
                     }
 
+                    // Search bar
                     ui.add(egui::TextEdit::singleline(search_query).hint_text("Search"));
 
+                    // Helper function for determining whether a specific
+                    // snippet should be shown based on the active filter mode
                     let display_snippet = |snippet: &Snippet| {
                         if *filter == SnippetFilterMode::All {
                             true
@@ -218,6 +273,7 @@ impl eframe::App for App {
                         }
                     };
 
+                    // Fuzzy finding for snippet search
                     let mut matcher = code_fuzzy_match::FuzzyMatcher::new();
 
                     let mut items: Vec<_> = snippets
@@ -228,6 +284,9 @@ impl eframe::App for App {
                             if search_query.is_empty() {
                                 Some((i, 0, sn))
                             } else if *search_query == sn.uuid {
+                                // If a snippet's UUID matches the search bar
+                                // exactly, show it. This allows searching
+                                // snippets by UUID as well as title.
                                 Some((i, usize::MAX, sn))
                             } else {
                                 matcher
@@ -238,6 +297,7 @@ impl eframe::App for App {
                         .collect();
                     items.sort_by_key(|&(score, _, sn)| std::cmp::Reverse((score, sn.accessed_at)));
 
+                    // Snippet list grid
                     egui::Grid::new("browse_snippets").show(ui, |ui| {
                         ui.label("Title");
                         ui.label("Author");
@@ -254,6 +314,8 @@ impl eframe::App for App {
                             // ui.label(&snippet.uuid);
 
                             let open_button = ui.button("Open");
+                            // Display a warning message when attempting to open
+                            // a snippet while there are unsaved changes.
                             if ((!self.snippet_modified && open_button.clicked())
                                 || (self.snippet_modified
                                     && egui::Popup::from_toggle_button_response(&open_button)
@@ -268,6 +330,9 @@ impl eframe::App for App {
                                     .call()
                                 && let Ok(snippet) = response.into_body().read_json::<Snippet>()
                             {
+                                // If opening a snippet, copy all its data
+                                // into the code editor and switch back to the
+                                // main page.
                                 self.snippet_title = snippet.title.clone();
                                 self.code = snippet.content.clone().unwrap_or_default();
                                 if let Some(profile) = &self.profile
@@ -280,9 +345,11 @@ impl eframe::App for App {
                                     self.snippet_is_public = false;
                                 }
                                 self.compiled = Err(OutputErr::NoCode);
-                                next_state = Some(AppState::Explorer);
+                                next_state = Some(AppState::MainPage);
                             }
 
+                            // If the user owns a snippet or is an admin, allow
+                            // them to delete it, with a confirmation message.
                             if let Some(profile) = &self.profile
                                 && (snippet.owner == profile.username || profile.is_admin)
                                 && egui::Popup::from_toggle_button_response(&ui.button("Delete"))
@@ -306,14 +373,18 @@ impl eframe::App for App {
                 }
             }
             AppState::ManageUsers { users } => {
+                // Admin panel for user management
+
                 let mut remove_i = None::<usize>;
                 egui::CentralPanel::default().show(ui, |ui| {
                     if ui.button("Back").clicked() {
-                        next_state = Some(AppState::Explorer);
+                        next_state = Some(AppState::MainPage);
                     }
+                    // User list grid
                     egui::Grid::new("manage_user_pane")
                         .num_columns(3)
                         .show(ui, |ui| {
+                            // Header row
                             ui.label("Username");
                             ui.label("Account type");
                             ui.label("Account created");
@@ -329,6 +400,7 @@ impl eframe::App for App {
                                 let manage_button = ui.button("Manage");
                                 egui::Popup::from_toggle_button_response(&manage_button).show(
                                     |ui| {
+                                        // Allow changing someone's admin status
                                         if ui
                                             .button(if user.is_admin {
                                                 "Revoke admin"
@@ -348,11 +420,13 @@ impl eframe::App for App {
                                             user.is_admin ^= true;
                                             interacted = true;
                                         }
+                                        // Forced logout button
                                         if ui.button("Log out all sessions").clicked() {
                                             let _ =
                                                 do_logout_all(&self.agent, Some(&user.username));
                                             interacted = true;
                                         }
+                                        // Forced account deletion button
                                         if ui.button("Delete account").clicked()
                                             && do_delete_account(&self.agent, &user.username)
                                                 .is_ok()
@@ -364,17 +438,22 @@ impl eframe::App for App {
                                 );
                                 ui.end_row();
 
+                                // If the admin made any changes, check to make
+                                // sure they are still an admin. If their
+                                // actions caused their own account deletion or
+                                // revocation of admin privileges, send them
+                                // back to the main page correspondingly.
                                 if interacted {
                                     if let Some(profile) = &mut self.profile
                                         && !user_is_admin(&self.agent, &profile.username)
                                             .unwrap_or(false)
                                     {
                                         profile.is_admin = false;
-                                        next_state = Some(AppState::Explorer);
+                                        next_state = Some(AppState::MainPage);
                                     }
 
                                     if !authenticated(&self.agent) {
-                                        next_state = Some(AppState::Explorer);
+                                        next_state = Some(AppState::MainPage);
                                         self.profile = None;
                                     }
                                 }
@@ -386,14 +465,17 @@ impl eframe::App for App {
                 }
             }
             AppState::ManageSessions { sessions } => {
+                // Admin panel for session management
+
                 let mut remove_i = None::<usize>;
                 egui::CentralPanel::default().show(ui, |ui| {
                     if ui.button("Back").clicked() {
-                        next_state = Some(AppState::Explorer);
+                        next_state = Some(AppState::MainPage);
                     }
                     egui::Grid::new("manage_session_pane")
                         .num_columns(4)
                         .show(ui, |ui| {
+                            // Header row
                             ui.label("Username");
                             ui.label("Logged in");
                             ui.label("Last used");
@@ -404,21 +486,27 @@ impl eframe::App for App {
                                 ui.label(format_datetime(session.created_at));
                                 ui.label(format_datetime(session.accessed_at));
 
+                                // Force logout button
                                 if ui.button("Log out session").clicked()
                                     && do_logout(&self.agent, Some(&session.id)).is_ok()
                                 {
                                     remove_i = Some(i);
 
+                                    // If logging out a session, check to make
+                                    // sure the active user is still logged in,
+                                    // since it is possible they logged out
+                                    // their own session. If they did, send
+                                    // them back to the main page signed out
                                     if let Some(profile) = &mut self.profile
                                         && !user_is_admin(&self.agent, &profile.username)
                                             .unwrap_or(false)
                                     {
                                         profile.is_admin = false;
-                                        next_state = Some(AppState::Explorer);
+                                        next_state = Some(AppState::MainPage);
                                     }
 
                                     if !authenticated(&self.agent) {
-                                        next_state = Some(AppState::Explorer);
+                                        next_state = Some(AppState::MainPage);
                                         self.profile = None;
                                     }
                                 }
@@ -444,6 +532,7 @@ impl App {
         let mut next_state = None;
         egui::Panel::top("settings_and_profile").show(ui, |ui| {
             ui.horizontal(|ui| {
+                // Selector for the output format
                 ui.selectable_value(&mut self.target, Target::Interpreter, "Interpreted");
                 ui.selectable_value(&mut self.target, Target::Uasm, "Uasm");
                 ui.selectable_value(&mut self.target, Target::Uir, "UIR");
@@ -456,6 +545,8 @@ impl App {
                     })
                     .clicked()
                 {
+                    // Request the backend to run the code formatter upon
+                    // compile/run, and replace the code in the editor
                     if let Ok(fmt_response) = self
                         .agent
                         .post(format!("{API_BASE_URL}/format"))
@@ -465,6 +556,8 @@ impl App {
                         self.code = formatted;
                     }
 
+                    // Request and store the output of the compiler or
+                    // interpreter from the backend
                     let mut response = self
                         .agent
                         .post(format!("{API_BASE_URL}/compile"))
@@ -486,6 +579,8 @@ impl App {
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let mut clear_profile = false;
+                    // Normal user account management buttons, including
+                    // login/logout
                     match &self.profile {
                         Some(profile) => {
                             let name_button = ui.button(&profile.username);
@@ -512,6 +607,8 @@ impl App {
                                 }
                             });
 
+                            // Button to open admin panel, only displayed
+                            // if the user is an admin
                             if profile.is_admin {
                                 let admin_button = ui.button("Admin panel");
                                 egui::Popup::from_toggle_button_response(&admin_button).show(
@@ -555,6 +652,7 @@ impl App {
                             }
                         }
                     }
+                    // Button to open the snippets explorer
                     if ui.button("Browse snippets").clicked()
                         && let Ok(response) =
                             self.agent.get(format!("{API_BASE_URL}/snippet")).call()
@@ -572,8 +670,11 @@ impl App {
                 });
             });
 
+            // UI elements for saving snippets
             if self.profile.is_some() {
                 ui.horizontal(|ui| {
+                    // Button to save the current code as a new snippet,
+                    // instead of overwriting a previous save
                     if ui
                         .add_enabled(!self.code.is_empty(), egui::Button::new("Save new"))
                         .clicked()
@@ -595,6 +696,10 @@ impl App {
                             self.snippet_modified = false;
                         }
                     }
+                    // Button to save to the snippet's existing UUID.
+                    // Only active if the snippet has a UUID, the user has
+                    // permission to write to it, and the snippet has been
+                    // modified since last save.
                     if ui
                         .add_enabled(
                             !self.code.is_empty()
@@ -630,6 +735,8 @@ impl App {
                 });
             }
         });
+        // Display the output of the compiler/interpreter, whether it is a
+        // successful output or an error message, in the right pane.
         egui::Panel::right("compiled")
             .default_size(ui.available_width() / 2.0)
             .show(ui, |ui| match &mut self.compiled {
@@ -661,6 +768,7 @@ impl App {
                     ui.add_sized(ui.available_size(), egui::Label::new(format!("{err}")));
                 }
             });
+        // Draw code editor on the left side
         egui::CentralPanel::default().show(ui, |ui| {
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
@@ -677,39 +785,15 @@ impl App {
     }
 }
 
-#[derive(Default)]
-enum AppState {
-    #[default]
-    Explorer,
-    BrowseSnippets {
-        filter: SnippetFilterMode,
-        search_query: String,
-        snippets: Vec<Snippet>,
-    },
-    Login {
-        username: String,
-        password: String,
-        error: Option<String>,
-    },
-    Register {
-        username: String,
-        password: String,
-        password_confirm: String,
-        error: Option<String>,
-    },
-    ManageUsers {
-        users: Vec<UserMetadata>,
-    },
-    ManageSessions {
-        sessions: Vec<SessionMetadata>,
-    },
-}
-
+/// Mode for filtering snippets in the snippet explorer
 #[derive(Default, PartialEq, Eq)]
 enum SnippetFilterMode {
+    /// Show only snippets belonging to the signed in user
     #[default]
     Mine,
+    /// Show only snippets that are shared publicly
     Public,
+    /// Show all snippets (admin only)
     All,
 }
 
@@ -724,6 +808,7 @@ struct Snippet {
     content: Option<String>,
 }
 
+/// A compilation/run target
 #[derive(Default, PartialEq, Serialize, Clone)]
 #[serde(rename_all = "snake_case")]
 enum Target {
@@ -733,17 +818,6 @@ enum Target {
     #[default]
     Tir,
 }
-// impl ToString for Target {
-//     fn to_string(&self) -> String {
-//         match self {
-//             Target::Interpreter => todo!(),
-//             Target::Uasm => "uasm",
-//             Target::Uir => "uir",
-//             Target::Tir => "tir",
-//         }
-//         .to_owned()
-//     }
-// }
 
 #[derive(Serialize, Clone)]
 struct CompileRequest {
@@ -783,6 +857,11 @@ fn main() -> eframe::Result {
     )
 }
 
+/// Attempt to log in with the given credentials
+///
+/// If successful, the session cookie is saved to the `Agent`
+/// If an HTTP 401 was received, return the error message "Invalid credentials"
+/// Otherwise, return a different error message
 fn do_login(agent: &Agent, username: &str, password: &str) -> Result<(), String> {
     let body = serde_json::json!({
         "username": username,
@@ -802,6 +881,9 @@ fn do_login(agent: &Agent, username: &str, password: &str) -> Result<(), String>
         })
 }
 
+/// Attempt to register a new user with the given credentials
+///
+/// May fail if the given username already exists
 fn do_register(agent: &Agent, username: &str, password: &str) -> Result<(), String> {
     let body = serde_json::json!({
         "username": username,
@@ -821,6 +903,9 @@ fn do_register(agent: &Agent, username: &str, password: &str) -> Result<(), Stri
         })
 }
 
+/// Log out the given session ID
+///
+/// May fail if the saved authentication cookie is invalid or expired
 fn do_logout(agent: &Agent, session_id: Option<&str>) -> Result<u16, ureq::Error> {
     let uri = match session_id {
         Some(session_id) => format!("{API_BASE_URL}/logout/{session_id}"),
@@ -832,6 +917,9 @@ fn do_logout(agent: &Agent, session_id: Option<&str>) -> Result<u16, ureq::Error
         .map(|response| response.status().as_u16())
 }
 
+/// Log out all sessions of the given user
+///
+/// May fail if the saved authentication cookie is invalid or expired
 fn do_logout_all(agent: &Agent, username: Option<&str>) -> Result<u16, ureq::Error> {
     let uri = match username {
         Some(username) => format!("{API_BASE_URL}/logout_all/{username}"),
@@ -843,6 +931,9 @@ fn do_logout_all(agent: &Agent, username: Option<&str>) -> Result<u16, ureq::Err
         .map(|response| response.status().as_u16())
 }
 
+/// Delete the given user
+///
+/// May fail if the saved authentication cookie is invalid or expired
 fn do_delete_account(agent: &Agent, username: &str) -> Result<u16, ureq::Error> {
     agent
         .delete(format!("{API_BASE_URL}/user/{username}"))
@@ -856,6 +947,9 @@ struct UserMetadata {
     is_admin: bool,
     created_at: i64,
 }
+/// Check if the given user is an admin
+///
+/// Used in the user management admin panel
 fn user_is_admin(agent: &Agent, username: &str) -> Option<bool> {
     if let Ok(response) = agent.get(format!("{API_BASE_URL}/user/{username}")).call()
         && let Ok(user) = response.into_body().read_json::<UserMetadata>()
@@ -866,6 +960,7 @@ fn user_is_admin(agent: &Agent, username: &str) -> Option<bool> {
     }
 }
 
+/// Check if the session cookie is authenticated
 fn authenticated(agent: &Agent) -> bool {
     agent
         .head(format!("{API_BASE_URL}/authenticate"))
@@ -873,6 +968,8 @@ fn authenticated(agent: &Agent) -> bool {
         .is_ok()
 }
 
+/// Format a unix timestamp (seconds since 1970-01-01) as a human-readable
+/// description in the local timezone
 fn format_datetime(secs: i64) -> String {
     if let Some(utc) = chrono::DateTime::from_timestamp(secs, 0) {
         let local_time = utc.with_timezone(&chrono::Local);
@@ -883,6 +980,7 @@ fn format_datetime(secs: i64) -> String {
     }
 }
 
+/// Make a list of all active sessions for the admin panel
 #[derive(Deserialize)]
 struct SessionMetadata {
     id: String,
