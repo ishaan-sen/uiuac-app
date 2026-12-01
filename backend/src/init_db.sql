@@ -25,12 +25,12 @@ CREATE TABLE IF NOT EXISTS sessions (
 
 CREATE VIEW IF NOT EXISTS active_sessions AS
 SELECT * FROM sessions
-WHERE accessed_at >= datetime('now', '-10 minutes');
+WHERE accessed_at >= datetime('now', '-6 hours');
 
 DROP TRIGGER IF EXISTS delete_old_sessions;
 CREATE TRIGGER delete_old_sessions
 AFTER INSERT ON sessions
 BEGIN
     DELETE FROM sessions
-    WHERE accessed_at < datetime('now', '-10 minutes');
+    WHERE accessed_at < datetime('now', '-6 hours');
 END;
