@@ -521,6 +521,10 @@ impl eframe::App for App {
             }
         }
 
+        if ui.ctx().input(|i| i.pointer.any_click()) && !authenticated(&self.agent) {
+            self.profile = None;
+        }
+
         if let Some(s) = next_state {
             self.state = s;
         }
