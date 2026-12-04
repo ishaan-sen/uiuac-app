@@ -98,6 +98,7 @@ fn create_app(db: SqlitePool) -> Router {
         .route("/api/user/{target_user}", get(fetch_user))
         .route("/api/user/{target_user}", delete(delete_user))
         .route("/api/user/{target_user}/is_admin", put(update_admin_status))
+        .route("/api/user/{target_user}/is_admin", get(fetch_is_user_admin))
         .route("/api/snippet", post(save_snippet))
         .route("/api/snippet/{uuid}", put(save_snippet))
         .route("/api/snippet", get(list_snippets))
@@ -516,6 +517,28 @@ async fn fetch_user(
     .fetch_one(&state.db)
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(user))
+}
+
+/// Endpoint to check if the target user is an admin
+///
+/// Current user must be the target user or be an admin.
+async fn fetch_is_user_admin(
+    State(state): State<AppState>,
+    Path(target_user): Path<String>,
+    cookies: CookieJar,
+) -> Result<Json<bool>, StatusCode> {
+    refresh_session(&state, &cookies).await;
+
+    if !is_authorized_for_user(&state, &cookies, &target_user).await {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+
+    let user = sqlx::query_scalar("SELECT is_admin as created_at FROM users WHERE username = ?;")
+        .bind(target_user)
+        .fetch_one(&state.db)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(user))
 }
 

@@ -368,6 +368,20 @@ impl eframe::App for App {
                         }
                     })
                 });
+
+                if ui.ctx().input(|i| i.pointer.any_click()) {
+                    if let Some(profile) = &mut self.profile
+                        && !user_is_admin(&self.agent, &profile.username).unwrap_or(false)
+                    {
+                        profile.is_admin = false;
+                    }
+
+                    if !authenticated(&self.agent) {
+                        next_state = Some(AppState::MainPage);
+                        self.profile = None;
+                    }
+                }
+
                 if let Some(i) = remove_i {
                     snippets.remove(i);
                 }
@@ -460,6 +474,21 @@ impl eframe::App for App {
                             }
                         });
                 });
+
+                if ui.ctx().input(|i| i.pointer.any_click()) {
+                    if let Some(profile) = &mut self.profile
+                        && !user_is_admin(&self.agent, &profile.username).unwrap_or(false)
+                    {
+                        profile.is_admin = false;
+                        next_state = Some(AppState::MainPage);
+                    }
+
+                    if !authenticated(&self.agent) {
+                        next_state = Some(AppState::MainPage);
+                        self.profile = None;
+                    }
+                }
+
                 if let Some(i) = remove_i {
                     users.remove(i);
                 }
@@ -515,14 +544,40 @@ impl eframe::App for App {
                             }
                         });
                 });
+
+                if ui.ctx().input(|i| i.pointer.any_click()) {
+                    if let Some(profile) = &mut self.profile
+                        && !user_is_admin(&self.agent, &profile.username).unwrap_or(false)
+                    {
+                        profile.is_admin = false;
+                    }
+
+                    if !authenticated(&self.agent) {
+                        next_state = Some(AppState::MainPage);
+                        self.profile = None;
+                    }
+                }
+
                 if let Some(i) = remove_i {
                     sessions.remove(i);
                 }
             }
         }
 
-        if ui.ctx().input(|i| i.pointer.any_click()) && !authenticated(&self.agent) {
-            self.profile = None;
+        // if ui.ctx().input(|i| i.pointer.any_click()) && !authenticated(&self.agent) {
+        //     self.profile = None;
+        // }
+
+        if ui.ctx().input(|i| i.pointer.any_click()) {
+            if let Some(profile) = &mut self.profile
+                && !user_is_admin(&self.agent, &profile.username).unwrap_or(false)
+            {
+                profile.is_admin = false;
+            }
+
+            if !authenticated(&self.agent) {
+                self.profile = None;
+            }
         }
 
         if let Some(s) = next_state {
